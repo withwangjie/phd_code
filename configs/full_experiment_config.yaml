@@ -22,7 +22,7 @@ master_seed: 4050350448  # Independently drawn before the run; frozen for reprod
 # ---------------------------------------------------------------------------
 paths:
   repo_root: "."
-  data_root: "/data/data"  # fallback only; resolve_server_config.py overrides from server_config/QP_DATA_ROOT
+  data_root: "/data/phd_code/data"  # fallback only; resolve_server_config.py overrides from server_config/QP_DATA_ROOT
   # Directory NAMES (not paths), resolved under THIS run's own run_dir
   # (run_dir/dataset_dir, run_dir/checkpoint_dir) -- never a fixed,
   # repo-root-level path shared across runs. This is what makes every run's
