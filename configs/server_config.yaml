@@ -6,7 +6,7 @@
 
 version: 1
 
-venv: "/data/quantum-protein/.venv"
+venv: "/data/phd_code/.venv"
 
 paths:
   data_root: "/data/data"
