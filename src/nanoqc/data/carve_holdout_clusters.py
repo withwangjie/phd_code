@@ -154,8 +154,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="Preregistered minimum of independent holdout components")
     parser.add_argument("--min-train-components", type=int, default=2,
                         help="Components that must remain for training plus internal validation")
+    parser.add_argument("--vhh-identity-threshold", type=float, default=0.80)
+    parser.add_argument("--cdr-h3-identity-threshold", type=float, default=0.50)
+    parser.add_argument("--antigen-identity-threshold", type=float, default=0.30)
+    parser.add_argument("--antigen-min-length-coverage", type=float, default=0.70)
     parser.add_argument("--out-json", type=Path, required=True)
     args = parser.parse_args(argv)
+    training.VHH_IDENTITY_THRESHOLD = float(args.vhh_identity_threshold)
+    training.CDR_H3_IDENTITY_THRESHOLD = float(args.cdr_h3_identity_threshold)
+    training.ANTIGEN_IDENTITY_THRESHOLD = float(args.antigen_identity_threshold)
+    training.ANTIGEN_MIN_LENGTH_COVERAGE = float(args.antigen_min_length_coverage)
 
     try:
         folds = parse_folds(args.fold)

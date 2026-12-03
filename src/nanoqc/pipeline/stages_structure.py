@@ -87,6 +87,7 @@ class StructureStagesMixin:
                 "--outputs", str(qprimary.get("output_shots",1000)),
                 "--max-evals", str(qprimary.get("max_evals",90)),
                 "--qaoa-depth", str(qprimary.get("depth",2)),
+                "--mixer-type", str(qprimary.get("mixer_type","complete")),
                 "--perturbation-mode", str(cfg.get("perturbation_mode", "multi_chi")),
                 "--perturbation-max-attempts", str(cfg.get("perturbation_max_attempts", 256)),
                 "--solvent-model", str(cfg.get("solvent_model", "vacuum")),
@@ -714,6 +715,7 @@ class StructureStagesMixin:
                     "--cvar-alpha",str(qprimary.get("cvar_alpha",0.1)),
                     "--eval-shots",str(qprimary.get("eval_shots",500)),
                     "--parameter-scale",str(qprimary.get("parameter_scale","max_coefficient")),
+                    "--mixer-type",str(qprimary.get("mixer_type","complete")),
                     "--sa-passes",str(qc.get("sa_passes",100)),
                     "--greedy-passes",str(qc.get("greedy_passes",50)),
                     "--energy-window",str(qc.get("energy_window",2.0)),
@@ -804,7 +806,7 @@ class StructureStagesMixin:
                 failures.append(f"Required FASPR rotamer library missing: {faspr.parent/'dun2010bbdep.bin'}")
             if not phenix.is_file():
                 failures.append(f"Required Phenix clashscore executable missing: {phenix}")
-            if faspr.is_file() and phenix.is_file():
+            if faspr.is_file() and (faspr.parent/"dun2010bbdep.bin").is_file() and phenix.is_file():
                 out=self.run_dir/"external_validation"/"structural_baselines"
                 argv=[
                     self.venv_python,"-m", module_name("run_external_structure_baselines.py"),

@@ -290,6 +290,7 @@ def main(argv=None) -> int:
     parser.add_argument("--qaoa-objective",choices=("mean","cvar"),default="cvar")
     parser.add_argument("--cvar-alpha",type=float,default=.1)
     parser.add_argument("--parameter-scale",choices=("max_coefficient","feasible_iqr"),default="max_coefficient")
+    parser.add_argument("--mixer-type",choices=("complete","strang","ring","trotter_ordered"),default="complete")
     parser.add_argument("--exclude-pdb",nargs="+",default=[],metavar="PDB_ID",
         help="PDB IDs (case-insensitive) never eligible for selection by this invocation -- used to keep a "
              "frozen validation queue disjoint from the historical development queue (e.g. 4s10 8yvo 9gcn).")
@@ -699,6 +700,7 @@ def main(argv=None) -> int:
                         "--sample-seeds",*[str(s) for s in sample_seeds],
                         "--outputs",str(args.outputs),"--max-evals",str(args.max_evals),
                         "--qaoa-depth",str(args.qaoa_depth),
+                        "--mixer-type",str(args.mixer_type),
                         "--relax-iterations",str(args.relax_iterations),
                         "--loop-relax-iterations",str(args.loop_relax_iterations),
                         *(["--eval-shots",str(args.eval_shots)] if args.eval_shots else []),

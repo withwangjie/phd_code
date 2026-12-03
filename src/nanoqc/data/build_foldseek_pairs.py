@@ -210,7 +210,12 @@ def antigen_structure(pdb: str, sources: Iterable[dict], sabdab_antibody_chains:
                     base = chain.name if re.fullmatch(r"[A-Za-z0-9]{1,3}", chain.name) else "X"
                     name, suffix = base, 2
                     while name in kept_sequences or not re.fullmatch(r"[A-Za-z0-9]{1,4}", name):
-                        name = f"{base}{suffix}"
+                        if len(f"{base}{suffix}") <= 4:
+                            name = f"{base}{suffix}"
+                        else:
+                            name = f"C{suffix}"
+                        if suffix > 999:
+                            raise RuntimeError(f"Exhausted Foldseek 4-char chain aliases for {pdb}:{chain.name}")
                         suffix += 1
                     copy = chain.clone()
                     copy.name = name
@@ -233,23 +238,33 @@ def _iter_lines(path: Path):
             yield line
 
 
-def symmetric_pdb_scores(raw: Path) -> tuple[dict[tuple[str, str], float], set[str]]:
-    """PDB-pair scores from chain-level Foldseek rows, and every PDB with any hit.
-
-    A chain pair scores ``min`` of its two directed qtmscores; a pair seen in
-    one direction only scores 0 (its reverse alignment fell below the search
-    E-value). A PDB pair keeps the maximum over its chain pairs, in both orders.
-    """
+def _parse_foldseek_directed(raw: Path) -> tuple[dict[tuple[str, str], float], dict[tuple[str, str], float]]:
     directed: dict[tuple[str, str], float] = {}
-    # Streamed: this raw table has millions of chain-level rows, and reading it
-    # whole held the entire file plus a list of its lines in memory (A38).
+    reverse_from_row: dict[tuple[str, str], float] = {}
     with Path(raw).open(encoding="utf-8") as handle:
         for line in handle:
             fields = line.split("\t")
             if len(fields) < 3 or not line.strip():
                 continue
-            key = (fields[0].strip(), fields[1].strip())
-            directed[key] = max(float(fields[2]), directed.get(key, 0.0))
+            q, t = fields[0].strip(), fields[1].strip()
+            qtm = float(fields[2])
+            directed[(q, t)] = max(qtm, directed.get((q, t), 0.0))
+            if len(fields) >= 4 and fields[3].strip():
+                ttm = float(fields[3])
+                reverse_from_row[(t, q)] = max(ttm, reverse_from_row.get((t, q), 0.0))
+    for k, v in reverse_from_row.items():
+        if k not in directed:
+            directed[k] = v
+    return directed, reverse_from_row
+
+
+def symmetric_pdb_scores(raw: Path) -> tuple[dict[tuple[str, str], float], set[str]]:
+    """PDB-pair scores from chain-level Foldseek rows, and every PDB with any hit.
+
+    Uses both ``qtmscore`` and ``ttmscore`` when available so asymmetric E-value
+    drops do not zero out valid structural links.
+    """
+    directed, _ = _parse_foldseek_directed(raw)
     best: dict[tuple[str, str], float] = {}
     seen: set[str] = set()
     for (query, target), score in directed.items():
@@ -260,6 +275,25 @@ def symmetric_pdb_scores(raw: Path) -> tuple[dict[tuple[str, str], float], set[s
             continue
         best[pair] = max(min(score, reverse), best.get(pair, 0.0))
     return best, seen
+
+
+def symmetric_and_domain_pdb_scores(
+    raw: Path,
+) -> tuple[dict[tuple[str, str], float], dict[tuple[str, str], float], set[str]]:
+    """Return ``(best_mintm, best_maxtm, seen)`` across chain pairs per PDB pair (H4 fix)."""
+    directed, _ = _parse_foldseek_directed(raw)
+    best_min: dict[tuple[str, str], float] = {}
+    best_max: dict[tuple[str, str], float] = {}
+    seen: set[str] = set()
+    for (query, target), score in directed.items():
+        pair = (norm_id(query), norm_id(target))
+        seen.update(pair)
+        best_max[pair] = max(score, best_max.get(pair, 0.0))
+        reverse = directed.get((target, query))
+        if reverse is not None:
+            best_min[pair] = max(min(score, reverse), best_min.get(pair, 0.0))
+            best_max[pair] = max(reverse, best_max.get(pair, 0.0))
+    return best_min, best_max, seen
 
 
 def resolve_foldseek(value: str) -> str:
@@ -292,7 +326,7 @@ def run_foldseek(foldseek: str, input_dir: Path, work: Path, entries: int, threa
     tmp.mkdir(parents=True, exist_ok=True)
     command = [foldseek, "easy-search", str(input_dir), str(input_dir), str(raw), str(tmp),
                *extra, "--max-seqs", str(max(entries, 1)), "--threads", str(threads),
-               "--format-output", "query,target,qtmscore"]
+               "--format-output", "query,target,qtmscore,ttmscore"]
     print("[build_foldseek_pairs] " + " ".join(command), flush=True)
     subprocess.run(command, check=True)
     shutil.rmtree(tmp, ignore_errors=True)
@@ -353,6 +387,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--min-chain-length", type=int, default=MIN_CHAIN_LENGTH)
     parser.add_argument("--min-interface-residues", type=int, default=15,
                         help="Must match queue_freeze.graph_build.min_interface_residues")
+    parser.add_argument("--domain-tm-threshold", type=float, default=0.70,
+                        help="H4 sub-domain gate: promote one-way/domain hits with max(qtm,ttm) >= threshold to 0.50")
     parser.add_argument("--allow-missing-hits", action="store_true")
     parser.add_argument("--force", action="store_true", help="Overwrite an existing pair table")
     parser.add_argument("--reuse-raw", type=Path, default=None,
@@ -444,7 +480,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         binding = dict(schema="foldseek_search_inputs_v1", antigen_structure_sha256=inputs,
                        search_options=options, raw_output_sha256=sha256(raw), foldseek_version=version or None)
         raw_binding_path(raw).write_text(json.dumps(binding, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    best, seen = symmetric_pdb_scores(raw)
+    best_min, best_max, seen = symmetric_and_domain_pdb_scores(raw)
+    best = dict(best_min)
+    domain_promoted = 0
+    for pair, max_tm in best_max.items():
+        if max_tm >= args.domain_tm_threshold and best.get(pair, 0.0) < 0.50:
+            best[pair] = 0.50
+            domain_promoted += 1
     unknown = sorted(seen - set(universe))
     if unknown:
         raise SystemExit(f"Foldseek returned entries outside the universe: {unknown[:10]}")
@@ -461,19 +503,27 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         records[pdb]["self_only_reason"] = "no_foldseek_hit"
     for pdb in self_only + missing:
         best[(pdb, pdb)] = 1.0
+        best_max[(pdb, pdb)] = 1.0
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("w", encoding="utf-8") as handle:
-        handle.write(f"query\ttarget\t{SCORE_FIELD}\n")
+        handle.write(f"query\ttarget\t{SCORE_FIELD}\tmaxtmscore\traw_mintmscore\n")
         for (query, target), score in sorted(best.items()):
-            handle.write(f"{query}\t{target}\t{score:.4f}\n")
+            raw_min = best_min.get((query, target), 0.0)
+            max_tm = best_max.get((query, target), score)
+            handle.write(f"{query}\t{target}\t{score:.4f}\t{max_tm:.4f}\t{raw_min:.4f}\n")
     version = binding["foldseek_version"]
     manifest = dict(
         schema="foldseek_pairs_v1", pair_table=str(args.out.resolve()), pair_table_sha256=sha256(args.out),
         audit_ledger_sha256=sha256(audit_jsonl),
         raw_output_sha256=sha256(raw), foldseek_version=version,
         foldseek_options=options, score=SCORE_FIELD,
-        score_rule="PDB pair: max over chain pairs of min(qtmscore(q->t), qtmscore(t->q))",
+        domain_tm_threshold=args.domain_tm_threshold,
+        domain_promoted_pairs=domain_promoted,
+        score_rule=(
+            "PDB pair: max over chain pairs of min(qtmscore, ttmscore), promoted to 0.50 when "
+            f"max(qtmscore, ttmscore) >= {args.domain_tm_threshold:.2f} (H4 sub-domain guard)"
+        ),
         raw_output=str(Path(raw).resolve()), reused_raw_output=args.reuse_raw is not None,
         raw_input_binding_sha256=sha256(raw_binding_path(raw)),
         min_chain_length=args.min_chain_length,

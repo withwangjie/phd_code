@@ -10,8 +10,11 @@ from __future__ import annotations
 from nanoqc.common.device_errors import raise_if_resource_error
 
 import argparse
+import concurrent.futures
 import csv
 import json
+import multiprocessing as mp
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -172,6 +175,182 @@ def evaluated_row(
     return row
 
 
+def _relax_active_only_cif(
+    source_cif: Path,
+    destination_cif: Path,
+    active_residues: list[str],
+    *,
+    relax_iterations: int = 1000,
+    force_field: str = "amber14_a50",
+    solvent_model: str = "vacuum",
+    seed: int = 42,
+) -> dict:
+    """Relax only ``active_residues`` side-chain atoms using the identical OpenMM L-BFGS protocol."""
+    from nanoqc.qubo.allatom_qubo import AllAtomInterfaceQUBOBuilder
+    builder = AllAtomInterfaceQUBOBuilder(
+        source_cif,
+        active_residues,
+        seed=seed,
+        candidate_relax_iterations=0,
+        chi1_angles=[0.0],
+        solvent_model=solvent_model,
+        force_field=force_field,
+    )
+    return builder.relax_positions(
+        builder.base_positions, destination_cif, minimize_iterations=relax_iterations
+    )
+
+
+def _run_pyrosetta_active_only(
+    source_cif: Path,
+    destination_cif: Path,
+    active_residues: list[str],
+    *,
+    seed: int = 42,
+) -> None:
+    """Repack ONLY ``active_residues`` using PyRosetta PackRotamersMover (PreventRepacking elsewhere)."""
+    import pyrosetta
+    from pyrosetta.rosetta.core.pack.task import TaskFactory
+    from pyrosetta.rosetta.core.pack.task.operation import (
+        OperateOnResidueSubset,
+        PreventRepackingRLT,
+        RestrictToRepackingRLT,
+    )
+    from pyrosetta.rosetta.core.pack.task.residue_selector import ResidueIndexSelector
+    from pyrosetta.rosetta.protocols.minimization_packing import PackRotamersMover
+
+    if not pyrosetta.rosetta.basic.was_init_called():
+        pyrosetta.init(
+            f"-mute all -constant_seed -jran {int(seed)} -ignore_zero_occupancy false"
+        )
+    # Write clean PDB with consecutive numbering for PyRosetta, mirroring FASPR order mapping
+    tmp_pdb = destination_cif.with_suffix(".rosetta_in.pdb")
+    order = write_faspr_input(source_cif, tmp_pdb)
+    pose = pyrosetta.pose_from_pdb(str(tmp_pdb))
+    active_set = {str(r) for r in active_residues}
+    active_pose_idx = [
+        str(idx) for idx, label in enumerate(order, start=1)
+        if ":".join(label.split(":")[:2]) in active_set
+    ]
+    if len(active_pose_idx) != len(active_set):
+        raise ValueError(f"PyRosetta active mapping mismatch: {len(active_pose_idx)} vs {len(active_set)}")
+    selector = ResidueIndexSelector(",".join(active_pose_idx))
+    tf = TaskFactory()
+    tf.push_back(OperateOnResidueSubset(RestrictToRepackingRLT(), selector, False))
+    tf.push_back(OperateOnResidueSubset(PreventRepackingRLT(), selector, True))
+    sfxn = pyrosetta.get_fa_scorefxn()
+    mover = PackRotamersMover(sfxn)
+    mover.task_factory(tf)
+    mover.apply(pose)
+    packed_pdb = destination_cif.with_suffix(".rosetta_out.pdb")
+    pose.dump_pdb(str(packed_pdb))
+    restrict_sidechain_packing(source_cif, packed_pdb, order, destination_cif, active_residues)
+    for tmp in (tmp_pdb, packed_pdb):
+        if tmp.exists():
+            tmp.unlink()
+
+
+def _external_case_worker(task: tuple) -> tuple[list[dict], list[dict]]:
+    (
+        target, seed, perturbed_str, native_str, active, alignment, partners,
+        faspr_str, phenix_str, out_case_str, timeout_seconds,
+        relax_faspr, relax_iterations, force_field, include_pyrosetta,
+    ) = task
+    perturbed = Path(perturbed_str)
+    native = Path(native_str)
+    faspr = Path(faspr_str)
+    phenix = Path(phenix_str) if phenix_str else None
+    out_case = Path(out_case_str)
+    out_case.mkdir(parents=True, exist_ok=True)
+    seed_dir = perturbed.parent
+    local_rows: list[dict] = []
+    local_failures: list[dict] = []
+    try:
+        input_pdb = out_case / "faspr_input.pdb"
+        prediction_pdb = out_case / "faspr_prediction.pdb"
+        order = write_faspr_input(perturbed, input_pdb)
+        run_checked(
+            [str(faspr), "-i", str(input_pdb), "-o", str(prediction_pdb)],
+            timeout=timeout_seconds,
+        )
+        if not prediction_pdb.is_file() or prediction_pdb.stat().st_size == 0:
+            raise RuntimeError("FASPR did not produce a nonempty prediction")
+        active_only_prediction = out_case / "faspr_active_only.cif"
+        restrict_sidechain_packing(
+            perturbed, prediction_pdb, order, active_only_prediction, active
+        )
+        row = evaluated_row(
+            target=target, seed=seed, method="faspr_active_only",
+            reference=native, prediction=active_only_prediction,
+            active=active, alignment=alignment, partners=partners,
+            phenix_executable=phenix,
+        )
+        row["faspr_executable_sha256"] = sha256(faspr)
+        row["packing_scope"] = "active_sidechains_only_unrelaxed"
+        local_rows.append(row)
+
+        if relax_faspr:
+            faspr_relaxed = out_case / "faspr_active_only_relaxed.cif"
+            _relax_active_only_cif(
+                active_only_prediction, faspr_relaxed, active,
+                relax_iterations=relax_iterations, force_field=force_field, seed=int(seed),
+            )
+            rrow = evaluated_row(
+                target=target, seed=seed, method="faspr_active_only_relaxed",
+                reference=native, prediction=faspr_relaxed,
+                active=active, alignment=alignment, partners=partners,
+                phenix_executable=phenix,
+            )
+            rrow["faspr_executable_sha256"] = sha256(faspr)
+            rrow["packing_scope"] = f"active_sidechains_only_relaxed_{force_field}"
+            local_rows.append(rrow)
+
+        if include_pyrosetta:
+            pyro_cif = out_case / "pyrosetta_active_only.cif"
+            _run_pyrosetta_active_only(perturbed, pyro_cif, active, seed=int(seed))
+            prow = evaluated_row(
+                target=target, seed=seed, method="pyrosetta_active_only",
+                reference=native, prediction=pyro_cif,
+                active=active, alignment=alignment, partners=partners,
+                phenix_executable=phenix,
+            )
+            prow["packing_scope"] = "active_sidechains_only_pyrosetta_unrelaxed"
+            local_rows.append(prow)
+            if relax_faspr:
+                pyro_relaxed = out_case / "pyrosetta_active_only_relaxed.cif"
+                _relax_active_only_cif(
+                    pyro_cif, pyro_relaxed, active,
+                    relax_iterations=relax_iterations, force_field=force_field, seed=int(seed),
+                )
+                prrow = evaluated_row(
+                    target=target, seed=seed, method="pyrosetta_active_only_relaxed",
+                    reference=native, prediction=pyro_relaxed,
+                    active=active, alignment=alignment, partners=partners,
+                    phenix_executable=phenix,
+                )
+                prrow["packing_scope"] = f"active_sidechains_only_pyrosetta_relaxed_{force_field}"
+                local_rows.append(prrow)
+
+        experiment_dir = seed_dir / "experiment"
+        for internal_method in ("qaoa", "sa", "uniform", "greedy"):
+            internal = experiment_dir / f"{internal_method}_relaxed.cif"
+            if not internal.is_file():
+                raise RuntimeError(
+                    f"Missing final relaxed structure for {internal_method}: {internal}"
+                )
+            local_rows.append(evaluated_row(
+                target=target, seed=seed, method=internal_method,
+                reference=native, prediction=internal,
+                active=active, alignment=alignment, partners=partners,
+                phenix_executable=phenix,
+            ))
+    except Exception as exc:
+        raise_if_resource_error(exc, stage_hint="external structure baseline",
+                                record_path=out_case.parent.parent / "device_resource_failure.json")
+        local_failures.append(dict(target=target, seed=seed, error=f"{type(exc).__name__}: {exc}"))
+    return local_rows, local_failures
+
+
 def main() -> int:
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--validation-dir",type=Path,required=True)
@@ -181,6 +360,13 @@ def main() -> int:
     parser.add_argument("--timeout-seconds",type=int,default=1800)
     parser.add_argument("--expected-seeds",type=int,nargs="+",required=True,
         help="Frozen structural-recovery seeds; every target must have every seed.")
+    parser.add_argument("--workers",type=int,default=min(64,max(1,(os.cpu_count() or 8)-8)))
+    parser.add_argument("--relax-faspr",dest="relax_faspr",action="store_true",default=None)
+    parser.add_argument("--no-relax-faspr",dest="relax_faspr",action="store_false")
+    parser.add_argument("--relax-iterations",type=int,default=1000)
+    parser.add_argument("--structure-force-field",type=str,default="amber14_a50")
+    parser.add_argument("--include-pyrosetta",action="store_true",default=None)
+    parser.add_argument("--no-pyrosetta",dest="include_pyrosetta",action="store_false")
     args=parser.parse_args()
     if not args.faspr.is_file():
         parser.error(f"FASPR executable not found: {args.faspr}")
@@ -188,10 +374,22 @@ def main() -> int:
         parser.error(f"FASPR rotamer library not found beside executable: {args.faspr.parent/'dun2010bbdep.bin'}")
     if args.phenix_clashscore is not None and not args.phenix_clashscore.is_file():
         parser.error(f"Phenix clashscore executable not found: {args.phenix_clashscore}")
-    if args.timeout_seconds<=0:
-        parser.error("--timeout-seconds must be positive")
+    if args.timeout_seconds<=0 or args.workers<1:
+        parser.error("--timeout-seconds and --workers must be positive")
     if len(args.expected_seeds)!=len(set(args.expected_seeds)) or any(seed<0 for seed in args.expected_seeds):
         parser.error("--expected-seeds must be unique nonnegative integers")
+    if args.relax_faspr is None:
+        try:
+            __import__("openmm")
+            args.relax_faspr = True
+        except ImportError:
+            args.relax_faspr = False
+    if args.include_pyrosetta is None:
+        try:
+            __import__("pyrosetta")
+            args.include_pyrosetta = True
+        except ImportError:
+            args.include_pyrosetta = False
 
     prepared=args.validation_dir/"prepared"
     results_root=args.validation_dir/"results"
@@ -199,8 +397,7 @@ def main() -> int:
     if not manifests:
         raise ValueError("No frozen recovery manifests found")
     args.out_dir.mkdir(parents=True,exist_ok=True)
-    rows=[];failures=[]
-    total=len(manifests)*len(args.expected_seeds);done=0
+    rows=[];failures=[];tasks=[]
     for manifest_path in manifests:
         case=json.loads(manifest_path.read_text(encoding="utf-8"))
         target=str(case.get("target") or manifest_path.parent.name).lower()
@@ -231,56 +428,29 @@ def main() -> int:
                     target=target,seed=seed,error=f"Missing perturbed input: {perturbed}"
                 ))
                 continue
-            done+=1
-            print(f"[{done}/{total}] {target}/seed_{seed} rows={len(rows)} failures={len(failures)}",flush=True)
             out_case=args.out_dir/target/f"seed_{seed}"
-            out_case.mkdir(parents=True,exist_ok=True)
-            try:
-                input_pdb=out_case/"faspr_input.pdb"
-                prediction_pdb=out_case/"faspr_prediction.pdb"
-                order=write_faspr_input(perturbed,input_pdb)
-                run_checked(
-                    [str(args.faspr),"-i",str(input_pdb),"-o",str(prediction_pdb)],
-                    timeout=args.timeout_seconds,
-                )
-                if not prediction_pdb.is_file() or prediction_pdb.stat().st_size==0:
-                    raise RuntimeError("FASPR did not produce a nonempty prediction")
-                active_only_prediction=out_case/"faspr_active_only.cif"
-                restrict_sidechain_packing(
-                    perturbed,prediction_pdb,order,active_only_prediction,active
-                )
-                row=evaluated_row(
-                    target=target,seed=seed,method="faspr_active_only",
-                    reference=native,prediction=active_only_prediction,
-                    active=active,alignment=alignment,partners=partners,
-                    phenix_executable=args.phenix_clashscore,
-                )
-                row["faspr_executable_sha256"]=sha256(args.faspr)
-                row["packing_scope"]="active_sidechains_only"
-                rows.append(row)
-
-                # Apply the same evaluator and standard clashscore to the
-                # internal methods' final relaxed structures, read as the
-                # mmCIF files they are (PDB cannot hold every author chain
-                # name). These rows are not a matched-compute baseline; they
-                # provide a common structural-quality scale across methods.
-                experiment_dir=seed_dir/"experiment"
-                for internal_method in ("qaoa","sa","uniform","greedy"):
-                    internal=experiment_dir/f"{internal_method}_relaxed.cif"
-                    if not internal.is_file():
-                        raise RuntimeError(
-                            f"Missing final relaxed structure for {internal_method}: {internal}"
-                        )
-                    rows.append(evaluated_row(
-                        target=target,seed=seed,method=internal_method,
-                        reference=native,prediction=internal,
-                        active=active,alignment=alignment,partners=partners,
-                        phenix_executable=args.phenix_clashscore,
-                    ))
-            except Exception as exc:
-                raise_if_resource_error(exc, stage_hint="external structure baseline",
-                                        record_path=args.out_dir/"device_resource_failure.json")
-                failures.append(dict(target=target,seed=seed,error=f"{type(exc).__name__}: {exc}"))
+            tasks.append((
+                target, seed, str(perturbed), str(native), active, alignment, partners,
+                str(args.faspr), (None if args.phenix_clashscore is None else str(args.phenix_clashscore)),
+                str(out_case), args.timeout_seconds,
+                bool(args.relax_faspr), int(args.relax_iterations), args.structure_force_field,
+                bool(args.include_pyrosetta),
+            ))
+    if args.workers > 1 and len(tasks) > 1:
+        for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+            os.environ[var] = "1"
+        os.environ.setdefault("QP_OPENMM_PLATFORM", "Reference")
+        with concurrent.futures.ProcessPoolExecutor(
+                max_workers=min(args.workers, len(tasks)), mp_context=mp.get_context("spawn")) as pool:
+            for k, (local_rows, local_failures) in enumerate(pool.map(_external_case_worker, tasks), 1):
+                rows.extend(local_rows); failures.extend(local_failures)
+                if k % 20 == 0 or k == len(tasks):
+                    print(f"[external_baselines] {k}/{len(tasks)} rows={len(rows)} failures={len(failures)}", flush=True)
+    else:
+        for k, task in enumerate(tasks, 1):
+            local_rows, local_failures = _external_case_worker(task)
+            rows.extend(local_rows); failures.extend(local_failures)
+            print(f"[{k}/{len(tasks)}] {task[0]}/seed_{task[1]} rows={len(rows)} failures={len(failures)}", flush=True)
 
     if not rows:
         raise RuntimeError(f"No external baseline completed; failures={failures[:5]}")
@@ -288,11 +458,14 @@ def main() -> int:
     with (args.out_dir/"external_baseline_metrics.csv").open("w",newline="",encoding="utf-8") as handle:
         writer=csv.DictWriter(handle,fieldnames=fields);writer.writeheader();writer.writerows(rows)
     provenance=dict(
-        scope="frozen validation structural-quality benchmark: Active-only FASPR packing plus common evaluation/clashscore for internal methods",
+        scope="frozen validation structural-quality benchmark: Active-only FASPR (raw+relaxed), PyRosetta Active-only, plus common evaluation/clashscore for internal methods",
         faspr=str(args.faspr),faspr_sha256=sha256(args.faspr),
         phenix_clashscore=(None if args.phenix_clashscore is None else str(args.phenix_clashscore)),
+        relax_faspr=bool(args.relax_faspr),
+        include_pyrosetta=bool(args.include_pyrosetta),
         failures=failures,rows=len(rows),targets=len({r["target"] for r in rows}),
         expected_seeds=[int(v) for v in args.expected_seeds],
+        closed=(len(failures) == 0),
         packing_scope="active_sidechains_only; backbone and non-Active sidechains restored from perturbed input before scoring",
     )
     (args.out_dir/"run_summary.json").write_text(

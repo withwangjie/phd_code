@@ -14,12 +14,40 @@ from __future__ import annotations
 import argparse
 import json
 from collections import defaultdict
+import math
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Optional, Sequence, Tuple
 
 import numpy as np
 
 from nanoqc.common.repo_io import sha256_file as sha256
+
+
+def canonicalize_qaoa_angles(
+    gammas: Sequence[float], betas: Sequence[float]
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Canonicalize exact QAOA circuit symmetries before angle averaging.
+
+    1. Wrap each ``beta_l`` modulo ``pi`` into ``(-pi/2, pi/2]`` (for one-hot
+       XY mixers, shifting ``beta_l -> beta_l + pi`` flips only an irrelevant
+       global sign per register).
+    2. Canonicalize time-reversal symmetry ``(gamma, beta) <-> (-gamma, -beta)``
+       by enforcing the first nonzero ``gamma_l`` to be nonnegative.
+    """
+    g = np.asarray(gammas, dtype=np.float64).copy()
+    b = np.asarray(betas, dtype=np.float64).copy()
+    # Wrap beta into (-pi/2, pi/2]
+    b = ((b + 0.5 * math.pi) % math.pi) - 0.5 * math.pi
+    b = np.where(np.isclose(b, -0.5 * math.pi, atol=1e-12), 0.5 * math.pi, b)
+    for val in g:
+        if abs(float(val)) > 1e-12:
+            if val < 0.0:
+                g = -g
+                b = -b
+                b = ((b + 0.5 * math.pi) % math.pi) - 0.5 * math.pi
+                b = np.where(np.isclose(b, -0.5 * math.pi, atol=1e-12), 0.5 * math.pi, b)
+            break
+    return g, b
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -39,17 +67,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parameter_scale_mode = str(manifest["arguments"].get("parameter_scale", "max_coefficient"))
 
     collected = defaultdict(list)
+    key_meta = {}
     shots = defaultdict(int)
     wanted = f"qaoa_obj{args.objective}_restarts{args.restarts}_outputs"
     for path in sorted((args.results_dir / "cases").glob("*.json")):
         case = json.loads(path.read_text(encoding="utf-8"))
         config = case["config"]
-        key = f"p{int(config['depth'])}_sites{int(config['active_sites'])}"
+        mixer_type = str(config.get("mixer_type") or manifest.get("arguments", {}).get("mixer_type") or "complete")
+        pruning = str(config.get("pruning", "egnn"))
+        key = f"m{mixer_type}_p{int(config['depth'])}_sites{int(config['active_sites'])}_{pruning}"
         entries = [v for k, v in (case.get("optimizations") or {}).items() if k.startswith(wanted)]
-        if not entries or entries[0].get("termination_reason") == "all_restarts_failed":
+        if not entries:
             continue
         entry = entries[0]  # reused across the output curve: one optimization per case
-        collected[key].append((np.asarray(entry["internal_gammas"], float), np.asarray(entry["betas"], float)))
+        if entry.get("termination_reason") == "all_restarts_failed" or entry.get("best_point_source") == "baseline":
+            continue
+        g_canon, b_canon = canonicalize_qaoa_angles(entry["internal_gammas"], entry["betas"])
+        collected[key].append((g_canon, b_canon))
+        key_meta[key] = (mixer_type, int(config["depth"]), int(config["active_sites"]), pruning)
         rows = [r for r in case.get("metrics", []) if r.get("solver") == "qaoa"
                 and r.get("qaoa_objective") == args.objective and r.get("qaoa_restarts") == args.restarts]
         if rows:
@@ -61,14 +96,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             raise ValueError(f"{key}: only {len(values)} training instances (< {args.min_instances})")
         gammas = np.stack([g for g, _ in values])
         betas = np.stack([b for _, b in values])
-        depth = int(key.split("_")[0][1:])
-        entries[key] = dict(
-            depth=depth, active_sites=int(key.split("sites")[1]), n_instances=len(values),
+        mixer_type, depth, active_sites, pruning = key_meta[key]
+        entry_payload = dict(
+            mixer_type=mixer_type, depth=depth, active_sites=active_sites, pruning=pruning,
+            n_instances=len(values),
             internal_gammas=np.median(gammas, axis=0).tolist(), betas=np.median(betas, axis=0).tolist(),
             internal_gammas_iqr=np.subtract(*np.quantile(gammas, [.75, .25], axis=0)).tolist(),
             betas_iqr=np.subtract(*np.quantile(betas, [.75, .25], axis=0)).tolist(),
             training_shots_total=shots[key],
         )
+        entries[key] = entry_payload
+        # Also populate legacy depth/sites alias when unique
+        legacy_key = f"p{depth}_sites{active_sites}"
+        entries.setdefault(legacy_key, entry_payload)
     if not entries:
         raise ValueError("No usable training optimizations found")
     payload = dict(

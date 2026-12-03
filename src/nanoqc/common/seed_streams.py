@@ -90,13 +90,13 @@ def _seedsequence_to_int(seq: "np.random.SeedSequence") -> int:
 
 
 def derive_streams(master_seed: int = DEFAULT_MASTER_SEED) -> Dict[str, int]:
-    """Derive the six named top-level streams from one master seed.
+    """Derive the 7 named top-level streams from one master seed.
 
     Returns a dict, in ``STREAM_NAMES`` order, mapping each stream name to
     one plain int seed. Deterministic: calling this twice with the same
     ``master_seed`` always returns the same mapping.
     """
-    if not isinstance(master_seed, int) or master_seed < 0:
+    if isinstance(master_seed, bool) or not isinstance(master_seed, int) or master_seed < 0:
         raise ValueError("master_seed must be a non-negative int")
     root = np.random.SeedSequence(master_seed)
     children = root.spawn(len(STREAM_NAMES))

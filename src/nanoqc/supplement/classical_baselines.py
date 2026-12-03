@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import math
+import os
 import time
 from pathlib import Path
 
@@ -95,12 +96,17 @@ def exact_milp(physical_self: np.ndarray, physical_pair: np.ndarray, groups: lis
     return float(result.fun), x.tolist(), time.perf_counter() - started
 
 
-def sa_sweep(sampler, ground: float, passes_grid, reads: int, seed: int) -> list[dict]:
+def sa_sweep(sampler, ground: float, passes_grid, reads: int, seed: int,
+             *, ground_state=None) -> list[dict]:
     rows = []
     sites = len(sampler.site_to_variables)
+    truth = ground_state or sampler.enumerate_ground_states()
     for passes in passes_grid:
         started = time.perf_counter()
-        result = sampler.simulated_annealing(num_reads=reads, site_passes=int(passes), seed=seed + int(passes))
+        result = sampler.simulated_annealing(
+            num_reads=reads, site_passes=int(passes), seed=seed + int(passes),
+            ground_state=truth,
+        )
         seconds = time.perf_counter() - started
         energies = np.asarray(result.read_energies, dtype=float)
         successes = int(np.sum(energies <= ground + GROUND_ENERGY_TOLERANCE * max(1.0, abs(ground))))
@@ -108,6 +114,30 @@ def sa_sweep(sampler, ground: float, passes_grid, reads: int, seed: int) -> list
         per_read = 1 + int(passes) * sites
         reads99 = reads_to_target(p)
         rows.append(dict(passes=int(passes), reads=reads, successes=successes, success_probability=p,
+                         queries_per_read=per_read, reads99=reads99, tts99_queries=reads99 * per_read,
+                         seconds_per_read=seconds / reads, tts99_seconds=reads99 * seconds / reads))
+    return rows
+
+
+def pt_sweep(sampler, ground: float, passes_grid, reads: int, seed: int,
+             *, num_replicas: int = 8, ground_state=None) -> list[dict]:
+    rows = []
+    sites = len(sampler.site_to_variables)
+    truth = ground_state or sampler.enumerate_ground_states()
+    for passes in passes_grid:
+        started = time.perf_counter()
+        result = sampler.parallel_tempering(
+            num_reads=reads, site_passes=int(passes), num_replicas=num_replicas,
+            seed=seed + 10000 + int(passes), ground_state=truth,
+        )
+        seconds = time.perf_counter() - started
+        energies = np.asarray(result.read_energies, dtype=float)
+        successes = int(np.sum(energies <= ground + GROUND_ENERGY_TOLERANCE * max(1.0, abs(ground))))
+        p = (successes + 0.5) / (reads + 1.0)
+        per_read = num_replicas * (1 + int(passes) * sites)
+        reads99 = reads_to_target(p)
+        rows.append(dict(passes=int(passes), reads=reads, num_replicas=num_replicas,
+                         successes=successes, success_probability=p,
                          queries_per_read=per_read, reads99=reads99, tts99_queries=reads99 * per_read,
                          seconds_per_read=seconds / reads, tts99_seconds=reads99 * seconds / reads))
     return rows
@@ -123,10 +153,17 @@ def _case_task(task: tuple) -> dict:
     P = np.asarray(sampler.physical_pair, dtype=float)
     bf_energy, _, bf_seconds, omega = brute_force(h, P, groups)
     milp_energy, _, milp_seconds = exact_milp(h, P, groups)
+    dp_res = sampler.treewidth_dp()
     if abs(bf_energy - milp_energy) > 1e-6 * max(1.0, abs(bf_energy)):
         raise AssertionError(f"{Path(path).name}: MILP {milp_energy} != brute force {bf_energy}")
-    sweep = sa_sweep(sampler, bf_energy, passes_grid, reads, seed)
+    if abs(bf_energy - dp_res["energy"]) > 1e-6 * max(1.0, abs(bf_energy)):
+        raise AssertionError(f"{Path(path).name}: Treewidth-DP {dp_res['energy']} != brute force {bf_energy}")
+    hardness = sampler.compute_instance_hardness()
+    truth = sampler.enumerate_ground_states()
+    sweep = sa_sweep(sampler, bf_energy, passes_grid, reads, seed, ground_state=truth)
+    pt_rows = pt_sweep(sampler, bf_energy, passes_grid, max(20, reads // 2), seed, ground_state=truth)
     best = min(sweep, key=lambda r: r["tts99_queries"])
+    best_pt = min(pt_rows, key=lambda r: r["tts99_queries"])
     metrics = next(m for m in case["metrics"] if m.get("solver") == "qaoa"
                    and m.get("qaoa_objective") == "cvar" and int(m.get("qaoa_restarts", 0)) == 4
                    and int(m.get("outputs", 0)) == 1000)
@@ -142,8 +179,15 @@ def _case_task(task: tuple) -> dict:
         recorded_minus_bruteforce=(None if case.get("ground_energy") is None
                                    else float(case["ground_energy"]) - bf_energy),
         bruteforce_seconds=bf_seconds, milp_seconds=milp_seconds,
+        treewidth_dp_seconds=dp_res["elapsed_seconds"],
+        treewidth=dp_res["treewidth"],
+        cooperative_flip_fraction=hardness["cooperative_flip_fraction"],
+        coupling_to_field_ratio=hardness["coupling_to_field_ratio"],
+        num_local_minima=hardness["num_local_minima"],
         sa_best_passes=best["passes"], sa_best_success_probability=best["success_probability"],
         sa_tts99_queries=best["tts99_queries"], sa_tts99_seconds=best["tts99_seconds"],
+        pt_best_passes=best_pt["passes"], pt_best_success_probability=best_pt["success_probability"],
+        pt_tts99_queries=best_pt["tts99_queries"], pt_tts99_seconds=best_pt["tts99_seconds"],
         sa_formal_passes100_tts99_queries=next((r["tts99_queries"] for r in sweep if r["passes"] == 100), None),
         qaoa_exact_ground_probability=p_qaoa, qaoa_shots99_execution=shots99,
         qaoa_training_shots=training, qaoa_shots99_with_training=shots99 + training,
@@ -182,7 +226,8 @@ def main(argv=None) -> int:
     parser.add_argument("--reads", type=int, default=200)
     parser.add_argument("--seed", type=int, default=20261012)
     parser.add_argument("--resamples", type=int, default=10000)
-    parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--workers", type=int,
+                        default=min(64, max(1, (os.cpu_count() or 8) - 8)))
     args = parser.parse_args(argv)
     if args.reads < 10 or any(p <= 0 for p in args.passes):
         parser.error("reads >= 10 and positive passes required")

@@ -14,6 +14,7 @@ from torch_geometric.data import Data, Dataset
 from torch_geometric.loader import DataLoader
 from torch.utils.data.distributed import DistributedSampler
 from tqdm.auto import tqdm
+from nanoqc.data.safe_graph_load import load_graph
 
 
 
@@ -74,7 +75,7 @@ def preload_graphs(paths: Sequence[Path], *, show_progress: bool) -> List[Data]:
     if show_progress:
         iterator = tqdm(paths, desc="Preloading graphs into RAM", unit="graph", dynamic_ncols=True)
     data_list = [
-        torch.load(path, map_location="cpu", weights_only=False)
+        load_graph(path)
         for path in iterator
     ]
     expected_protocol: Optional[Dict[str, Any]] = None

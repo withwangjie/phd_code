@@ -7,11 +7,13 @@
 # Diagnostic only: writes to <run>/diagnostics/external_validation_check/ and
 # never changes stage status. A formal result needs a fresh run, because
 # resume refuses a run whose recorded code fingerprint differs.
-set -eo pipefail
+set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "$REPO_ROOT"
 export PYTHONPATH="${REPO_ROOT}/src${PYTHONPATH:+:${PYTHONPATH}}"
+# shellcheck source=scripts/third_party_warning_policy.sh
+source "${SCRIPT_DIR}/third_party_warning_policy.sh"
 [ -f .venv/bin/activate ] && source .venv/bin/activate
 
 [ $# -ge 1 ] || { echo "usage: $0 <run directory or name>" >&2; exit 2; }
@@ -79,6 +81,7 @@ if base.get("required", False):
             "--phenix-clashscore", str(base["phenix_clashscore_executable"]),
             "--out-dir", str(out/"structural_baselines"),
             "--timeout-seconds", str(base.get("timeout_seconds", 1800)),
+            "--relax-faspr",
             "--expected-seeds", *seeds]
     with open(out/"baselines.log", "w") as log:
         rc = subprocess.call(argv, stdout=log, stderr=subprocess.STDOUT)

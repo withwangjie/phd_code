@@ -228,7 +228,8 @@ class QUBOResult:
                 "lambda_value": self.lambda_value,
                 "lambda_lower_bound": self.lambda_lower_bound,
                 "ising_energy_equivalence_max_error": self.metadata.get(
-                    "ising_energy_equivalence_max_error"
+                    "ising_energy_equivalence_max_error",
+                    self.metadata.get("ising_equivalence_max_error"),
                 ),
                 # A54: geometry-forbidden states (A47) carry a constraint
                 # penalty; the solver excludes them from its angle scale only.

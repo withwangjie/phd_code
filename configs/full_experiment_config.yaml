@@ -22,7 +22,7 @@ master_seed: 4050350448  # Independently drawn before the run; frozen for reprod
 # ---------------------------------------------------------------------------
 paths:
   repo_root: "."
-  data_root: "/data/quantum-protein/data"  # fallback only; resolve_server_config.py overrides from server_config/QP_DATA_ROOT
+  data_root: "/data/data"  # fallback only; resolve_server_config.py overrides from server_config/QP_DATA_ROOT
   # Directory NAMES (not paths), resolved under THIS run's own run_dir
   # (run_dir/dataset_dir, run_dir/checkpoint_dir) -- never a fixed,
   # repo-root-level path shared across runs. This is what makes every run's
@@ -36,7 +36,7 @@ paths:
   # Root under which every run gets its own unique, timestamped directory
   # (run_full_experiment.py creates experiments_full_run_<UTC timestamp>/
   # under this root; it never reuses or overwrites an existing one).
-  run_root: "/data/quantum-protein/runs"  # fallback only; runtime resolver selects server-specific run_root
+  run_root: "/data/phd_code/runs"  # fallback only; runtime resolver selects server-specific run_root
   run_prefix: "experiments_full_run_"
 
 # ---------------------------------------------------------------------------
@@ -317,6 +317,7 @@ quantum_protocol:
     eval_shots: 500
     output_shots: 1000
     parameter_scale: "max_coefficient"
+    mixer_type: "complete"
 
   benchmark_ablation:
     objectives: ["mean", "cvar"]
@@ -530,8 +531,8 @@ external_validation:
     min_clusters: 10
   structural_baselines:
     required: true
-    faspr_executable: "/opt/FASPR/FASPR"  # fallback only; server resolver uses QP_FASPR/server_config/PATH
-    phenix_clashscore_executable: "/opt/phenix/phenix.clashscore"  # fallback only; auto-resolved at launch
+    faspr_executable: "/data/FASPR/FASPR"  # fallback only; server resolver uses QP_FASPR/server_config/PATH
+    phenix_clashscore_executable: "/opt/phenix-2.2.1-6174/phenix_bin/phenix.clashscore"  # fallback only; auto-resolved at launch
     timeout_seconds: 1800
 
 # ---------------------------------------------------------------------------

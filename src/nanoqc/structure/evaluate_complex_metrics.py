@@ -359,12 +359,34 @@ def evaluate_complex_metrics_from_atoms(
         ref_atoms, pred_atoms, receptor_ids, ligand_ids, fnat_cutoff,
     )
 
-    # --- (2b) iRMSD: all heavy atoms of reference interface residues ---
+    # --- (2b) iRMSD: symmetry-corrected all heavy atoms of reference interface residues ---
     interface_ids = compute_interface_residues(ref_atoms, receptor_ids, ligand_ids, interface_cutoff)
     irmsd: Optional[float] = None
     if interface_ids:
-        moving_interface, fixed_interface = _paired_coordinates(ref_atoms, aligned_pred, interface_ids)
-        irmsd = _rmsd(moving_interface, fixed_interface)
+        total_sq = 0.0
+        total_atoms = 0
+        for rid in interface_ids:
+            ref_entry = ref_atoms[rid]
+            pred_entry = aligned_pred[rid]
+            atom_names = sorted(ref_entry["atoms"])
+            ref_side = ref_entry["atoms"]
+            pred_side = pred_entry["atoms"]
+            candidates = [pred_side]
+            res_name = ref_entry["name"]
+            if res_name in _SYMMETRIC_SWAPS:
+                swapped = dict(pred_side)
+                for a, b in _SYMMETRIC_SWAPS[res_name]:
+                    if a in pred_side and b in pred_side:
+                        swapped[a], swapped[b] = pred_side[b], pred_side[a]
+                candidates.append(swapped)
+            best_sq = min(
+                float(sum(np.sum((cand[n] - ref_side[n]) ** 2) for n in atom_names))
+                for cand in candidates
+            )
+            total_sq += best_sq
+            total_atoms += len(atom_names)
+        if total_atoms > 0:
+            irmsd = math.sqrt(total_sq / total_atoms)
 
     # --- (2c) LRMSD: ligand backbone only ---
     moving_ligand, fixed_ligand = _paired_coordinates(ref_atoms, aligned_pred, ligand_ids, BACKBONE_ATOMS)

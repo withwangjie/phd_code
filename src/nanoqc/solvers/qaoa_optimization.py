@@ -8,8 +8,12 @@ from nanoqc.common.device_errors import raise_if_resource_error
 
 from typing import Any, Callable, Dict, List, Optional, Sequence
 import numpy as np
-import pennylane as qml
-from pennylane import numpy as pnp
+try:
+    import pennylane as qml
+    from pennylane import numpy as pnp
+except ModuleNotFoundError:  # pragma: no cover - optional for pure-subspace execution
+    qml = None  # type: ignore[assignment]
+    pnp = np  # type: ignore[assignment]
 from scipy.optimize import minimize
 from nanoqc.solvers.qaoa_results import GroundStateResult, OptimizationCollapseError, OptimizationResult, finite_shot_cvar
 
@@ -46,8 +50,9 @@ class QAOAOptimizationMixin:
             internal_initial[: self.p] *= self.gamma_scale
 
         def physical_parameters(internal: Sequence[float]):
-            values = pnp.array(internal)
-            return pnp.concatenate(
+            arr_mod = np if self.simulation_mode == "subspace" else pnp
+            values = arr_mod.array(internal)
+            return arr_mod.concatenate(
                 [values[: self.p] / self.gamma_scale, values[self.p :]]
             )
 
@@ -69,7 +74,7 @@ class QAOAOptimizationMixin:
                 options={
                     "maxiter": int(max_iterations),
                     "rhobeg": 0.35,
-                    "catol": 1e-7,
+                    "tol": 1e-6,
                 },
             )
             optimum = np.asarray(physical_parameters(result.x), dtype=np.float64)
@@ -121,7 +126,7 @@ class QAOAOptimizationMixin:
                 message="Adam completed the requested number of iterations",
                 evaluations=max_iterations + 1,
                 nfev=max_iterations + 1,
-                # Adam has no internal convergence test (unlike COBYLA's catol
+                # Adam has no internal convergence test (unlike COBYLA's tol
                 # trust-region criterion): it simply runs the fixed iteration
                 # budget, so "converged" would be an unsupported claim.
                 optimizer_success=True,
@@ -158,7 +163,7 @@ class QAOAOptimizationMixin:
         """
         if mode not in ("max_coefficient", "feasible_iqr"):
             raise ValueError("parameter_scale must be 'max_coefficient' or 'feasible_iqr'")
-        self.subspace_state(np.zeros(2 * self.p))
+        self._ensure_subspace_cache()
         if mode == "max_coefficient":
             scale = self.gamma_scale
         else:
@@ -218,7 +223,7 @@ class QAOAOptimizationMixin:
         feedback that a budget-exhausted run must never be described as
         converged: ``optimizer_success`` (and its legacy alias ``success``)
         is ``True`` only when *every* restart's own COBYLA call satisfied
-        its internal convergence test (``catol``) before exhausting its
+        its internal convergence test (``tol``) before exhausting its
         share of the evaluation budget. ``termination_reason`` explains why
         the run actually stopped:
 
@@ -423,7 +428,7 @@ class QAOAOptimizationMixin:
             evaluation_limit = before + quota
             try:
                 result = minimize(evaluate, initial, method="COBYLA", options={
-                    "maxiter": quota, "rhobeg": .35, "catol": 1e-7})
+                    "maxiter": quota, "rhobeg": .35, "tol": 1e-6})
             except EvaluationBudgetReached:
                 records.append(dict(restart=i, budget=quota, evaluations=len(history)-before,
                     success=False, message="Hard objective quota reached",

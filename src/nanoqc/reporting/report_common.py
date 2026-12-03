@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 try:
     import yaml
-except ImportError as exc:
-    raise SystemExit(f"PyYAML is required to read frozen_config.yaml: {exc}")
+except ImportError:
+    yaml = None  # type: ignore[assignment]
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -51,6 +51,9 @@ def _filter_qc_rows(rows: List[Dict[str, str]], budget_mode: str) -> List[Dict[s
 
 
 def _formal_statistics_payload(ctx: "ReportContext", mode: str) -> Optional[Dict[str, Any]]:
+    payload=_read_json(ctx.run_dir / "statistics" / f"statistics_{mode}.json")
+    if isinstance(payload,dict):
+        return payload
     payload=_read_json(ctx.run_dir / "qc_benchmark" / f"statistics_{mode}.json")
     return payload if isinstance(payload,dict) else None
 
@@ -103,7 +106,10 @@ def _fmt(value: Any, digits: int = 4) -> str:
 class ReportContext:
     def __init__(self, run_dir: Path):
         self.run_dir = run_dir
-        self.frozen_config = yaml.safe_load(_read_text(run_dir / "frozen_config.yaml") or "{}") or {}
+        raw_cfg = _read_text(run_dir / "frozen_config.yaml")
+        if raw_cfg and yaml is None:
+            raise SystemExit("PyYAML is required to read frozen_config.yaml")
+        self.frozen_config = (yaml.safe_load(raw_cfg) if (raw_cfg and yaml is not None) else {}) or {}
         self.run_manifest = _read_json(run_dir / "run_manifest.json") or {}
         self.seed_streams = _read_json(run_dir / "seed_streams.json") or {}
         self.progress = _read_json(run_dir / "progress.json") or {}
@@ -140,7 +146,8 @@ class ReportContext:
 STAGE_ORDER = [
     "env_check", "smoke_check", "data_audit", "queue_freeze", "egnn_train",
     "energy_calibration", "method_sensitivity", "qc_benchmark",
-    "structure_experiment", "external_validation", "statistics", "final_report",
+    "quantum_exploration", "structure_experiment", "external_validation",
+    "statistics", "final_report",
 ]
 
 

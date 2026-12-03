@@ -290,7 +290,7 @@ STAGE_PREREQUISITES: Dict[str, List[str]] = {
     "structure_experiment": ["queue_freeze", "egnn_train"],
     "external_validation": ["qc_benchmark", "structure_experiment"],
     "statistics": ["qc_benchmark", "structure_experiment", "external_validation"],
-    "final_report": ["statistics"],
+    "final_report": ["statistics", "quantum_exploration"],
 }
 assert list(STAGE_PREREQUISITES) == STAGE_ORDER
 

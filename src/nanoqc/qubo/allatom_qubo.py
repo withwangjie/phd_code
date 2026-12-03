@@ -167,14 +167,15 @@ class _ExactForces:
 
     def pair_force_bound(self, i: int, j: int, distance_nm: float) -> float:
         """Upper bound on the nonbonded force magnitude of one pair, kJ/mol/nm."""
+        r = max(float(distance_nm), 1e-12)
         if (min(i, j), max(i, j)) in self._exceptions:
             qq, sigma, epsilon = self._exceptions[(min(i, j), max(i, j))]
         else:
             qq = self._charge[i] * self._charge[j]
             sigma = 0.5 * (self._sigma[i] + self._sigma[j])
             epsilon = math.sqrt(self._epsilon[i] * self._epsilon[j])
-        return (48.0 * epsilon * sigma ** 12 / distance_nm ** 13
-                + 138.935456 * abs(qq) / distance_nm ** 2)
+        return (48.0 * epsilon * sigma ** 12 / r ** 13
+                + 138.935456 * abs(qq) / r ** 2)
 
     def needs_reference(self, positions_nm: np.ndarray) -> bool:
         """Whether any atom's summed pair-force bound may exceed 1/8 of the limit (A58)."""
@@ -890,11 +891,10 @@ class AllAtomInterfaceQUBOBuilder:
             # the frozen primary structural protocol.
             self.forcefield=app.ForceField("amber14-all.xml","implicit/gbn2.xml")
         modeller=app.Modeller(parsed.topology,parsed.positions)
-        if self.force_field=="charmm36":
-            # A64: hydrogens placed under Amber naming/protonation are removed
-            # and re-added from CHARMM36 templates; heavy atoms are unchanged.
-            modeller.delete([a for a in modeller.topology.atoms()
-                             if a.element is not None and a.element.symbol.upper()=="H"])
+        # C2 fix: always strip existing hydrogens so no native-placed hydrogens or
+        # HIS tautomers leak into any force-field arm (amber14_a50, amber14_unshielded, charmm36).
+        modeller.delete([a for a in modeller.topology.atoms()
+                         if a.element is not None and a.element.symbol.upper()=="H"])
         state=random.getstate()
         try:
             random.seed(seed)
@@ -941,6 +941,9 @@ class AllAtomInterfaceQUBOBuilder:
         residue_one_letter: dict[int, str] = {}
         raw_pool_sizes: dict[int, int] = {}
         site_atoms: dict[int, dict[str, int]] = {}
+        site_heavy_mask: dict[int, np.ndarray] = {}
+        atom_elements = {a.index: (a.element.symbol.upper() if a.element is not None else "")
+                         for a in self.topology.atoms()}
         for site,rid in enumerate(ids):
             residue=residues[rid]; atoms={a.name:a.index for a in residue.atoms()}
             site_atoms[site] = atoms
@@ -958,6 +961,7 @@ class AllAtomInterfaceQUBOBuilder:
             if ca in moving or not moving.issubset(set(atoms.values())):
                 raise ValueError(f"Cyclic/crosslinked Active side chain unsupported: {rid}")
             indices=np.array(sorted(moving),dtype=int)
+            site_heavy_mask[site] = np.array([atom_elements.get(int(idx), "") != "H" for idx in indices], dtype=bool)
             if self.chi1_angles_override is None:
                 if self.rotamer_mode in ("dunbrack2010","pyrosetta_dun10") and one_letter not in "AG":
                     phi,psi=allatom_backbone_angles[rid]
@@ -988,18 +992,19 @@ class AllAtomInterfaceQUBOBuilder:
             raw_candidates_by_site[site]=variables
             self.movable.update(moving)
         if candidate_relax_iterations:
-            for group in raw_candidates_by_site.values():
+            for site, group in raw_candidates_by_site.items():
                 moving = set(self.candidates[group[0]]["indices"])
-                system = mm.XmlSerializer.deserialize(mm.XmlSerializer.serialize(self.system))
+                system = self._create_site_switched_candidate_system(site, raw_candidates_by_site)
                 for i in range(len(self.base_positions)):
                     if i not in moving:
                         system.setParticleMass(i, 0)
                 integrator = mm.VerletIntegrator(.001)
                 context = _openmm_context(mm, system, integrator)
+                switched_tables = _NonbondedTables.of(system)
                 for variable in group:
                     positions, minimization = _minimize_movable_positions(
                         context, self.positions_for_variables([variable]), moving,
-                        candidate_relax_iterations, unit, self.nonbonded_tables)
+                        candidate_relax_iterations, unit, switched_tables)
                     fixed = sorted(set(range(len(positions)))-moving)
                     if not np.allclose(positions[fixed], self.base_positions[fixed], atol=1e-10, rtol=0):
                         raise AssertionError("Candidate preparation moved fixed atoms")
@@ -1020,8 +1025,10 @@ class AllAtomInterfaceQUBOBuilder:
                         overlaps=overlap))
                     self.candidates[variable]["invalid_internal_geometry"]=True
 
-        # Adaptive retention after optional raw-candidate relaxation.
+        # Adaptive retention after optional raw-candidate relaxation (H1 fix:
+        # site-switched scoring, heavy-atom RMSD dedup, and chi1-well coverage).
         if self.chi1_angles_override is None:
+            from nanoqc.qubo.qubo_types import chi1_well_index
             helper=InterfaceQUBOBuilder(
                 min_variables=3*len(ids), max_variables=30, max_sites=len(ids)
             )
@@ -1030,6 +1037,7 @@ class AllAtomInterfaceQUBOBuilder:
             counts=helper._allocate_rotamer_counts(
                 pseudo_nodes,pseudo_aas,self.site_scores
             )
+            switched_raw = self._site_switched_energy(raw_candidates_by_site)
             retained_old_indices=[]; retained_groups={}
             for site,count in enumerate(counts):
                 valid=[variable for variable in raw_candidates_by_site[site]
@@ -1042,15 +1050,62 @@ class AllAtomInterfaceQUBOBuilder:
                                    generated=len(raw_candidates_by_site[site]),
                                    excluded=[item for item in self.candidate_quality_exclusions
                                              if item["site"]==site]))
+                switched_scores = {v: switched_raw({site: v}) for v in valid}
                 ranked=sorted(
                     valid,
                     key=lambda variable: (
-                        self.energy(self.positions_for_variables([variable])),
+                        switched_scores[variable],
                         abs(float(self.candidates[variable]["angle"])),
                         int(variable),
                     ),
                 )
-                chosen=ranked[:count]
+                # Deduplicate candidates collapsing into the same local minimum (< 0.25 A heavy RMSD).
+                heavy_mask = site_heavy_mask[site]
+                deduped: list[int] = []
+                for variable in ranked:
+                    pos_h = self.candidates[variable]["positions"][heavy_mask]
+                    is_dup = False
+                    if len(pos_h) > 0:
+                        for kept in deduped:
+                            kept_h = self.candidates[kept]["positions"][heavy_mask]
+                            rmsd_ang = float(np.sqrt(np.mean(np.sum((pos_h - kept_h) ** 2, axis=1)))) * 10.0
+                            if rmsd_ang < 0.25:
+                                is_dup = True
+                                break
+                    if not is_dup:
+                        deduped.append(variable)
+                # Prioritize chi1-well diversity before filling remaining slots by energy.
+                res_name = residues[ids[site]].name
+                well_reps: dict[int, int] = {}
+                if residue_one_letter[site] not in "AG":
+                    for variable in deduped:
+                        full_pos = self.positions_for_variables([variable])
+                        try:
+                            obs_chi1 = _chi1_angle({n: full_pos[i] for n, i in site_atoms[site].items()}, res_name)
+                            well = chi1_well_index(obs_chi1)
+                        except Exception:
+                            well = chi1_well_index(float(self.candidates[variable]["angle"]))
+                        well_reps.setdefault(well, variable)
+                chosen: list[int] = []
+                seen_chosen: set[int] = set()
+                for v in sorted(well_reps.values(), key=lambda x: switched_scores[x]):
+                    if len(chosen) < count and v not in seen_chosen:
+                        chosen.append(v); seen_chosen.add(v)
+                for v in deduped:
+                    if len(chosen) >= count:
+                        break
+                    if v not in seen_chosen:
+                        chosen.append(v); seen_chosen.add(v)
+                for v in ranked:
+                    if len(chosen) >= count:
+                        break
+                    if v not in seen_chosen:
+                        chosen.append(v); seen_chosen.add(v)
+                chosen = sorted(chosen, key=lambda variable: (
+                    switched_scores[variable],
+                    abs(float(self.candidates[variable]["angle"])),
+                    int(variable),
+                ))
                 retained_groups[site]=chosen
                 retained_old_indices.extend(chosen)
             old_candidates=self.candidates
@@ -1170,7 +1225,33 @@ class AllAtomInterfaceQUBOBuilder:
         """Amber14 potential for an exact residue->chi1..chiN assignment."""
         return self.energy(self.positions_for_chi_assignment(assignment))
 
-    def _site_switched_energy(self):
+    def _create_site_switched_candidate_system(
+        self, active_site: int, site_map: Mapping[int, Sequence[int]]
+    ):
+        """Clone ``self.system`` with all Active sites EXCEPT ``active_site`` switched off (A56/H1)."""
+        import openmm as mm
+        system = mm.XmlSerializer.deserialize(mm.XmlSerializer.serialize(self.system))
+        nonbonded = [f for f in system.getForces() if isinstance(f, mm.NonbondedForce)]
+        if len(nonbonded) != 1:
+            return system
+        force = nonbonded[0]
+        e, kj = mm.unit.elementary_charge, mm.unit.kilojoule_per_mole
+        other_atoms = {
+            int(atom)
+            for site, variables in site_map.items()
+            if site != active_site and variables
+            for atom in self.candidates[variables[0]]["indices"]
+        }
+        for atom in other_atoms:
+            _, sigma, _ = force.getParticleParameters(atom)
+            force.setParticleParameters(atom, 0.0 * e, sigma, 0.0 * kj)
+        for k in range(force.getNumExceptions()):
+            i, j, _, sigma, _ = force.getExceptionParameters(k)
+            if i in other_atoms or j in other_atoms:
+                force.setExceptionParameters(k, i, j, 0.0 * e ** 2, sigma, 0.0 * kj)
+        return system
+
+    def _site_switched_energy(self, site_map: Optional[Mapping[int, Sequence[int]]] = None):
         """Energy with each Active site's side chain switched in or out (A56).
 
         A switched-out site keeps its input coordinates and bonded terms, but
@@ -1180,6 +1261,7 @@ class AllAtomInterfaceQUBOBuilder:
         of any set of present sites is exactly pair-additive over sites.
         """
         import openmm as mm
+        resolved_map = self.site_to_variables if site_map is None else site_map
         system = mm.XmlSerializer.deserialize(mm.XmlSerializer.serialize(self.system))
         nonbonded = [f for f in system.getForces() if isinstance(f, mm.NonbondedForce)]
         if len(nonbonded) != 1:
@@ -1187,10 +1269,10 @@ class AllAtomInterfaceQUBOBuilder:
         force = nonbonded[0]
         e, kj = mm.unit.elementary_charge, mm.unit.kilojoule_per_mole
         site_of = {}
-        for site, variables in self.site_to_variables.items():
+        for site, variables in resolved_map.items():
             for atom in self.candidates[variables[0]]["indices"]:
                 site_of[int(atom)] = site
-        names = {site: f"present_site_{site}" for site in self.site_to_variables}
+        names = {site: f"present_site_{site}" for site in resolved_map}
         for name in names.values():
             force.addGlobalParameter(name, 1.0)
         for atom, site in site_of.items():
@@ -1406,12 +1488,15 @@ class AllAtomInterfaceQUBOBuilder:
                     if self.rotamer_mode in ("dunbrack2010","pyrosetta_dun10") and self.chi1_angles_override is None
                     else "legacy chi1-only candidate; no affinity claim")))
 
-    def write_structure(self, positions: np.ndarray, destination: Path) -> None:
+    def write_structure(self, positions: np.ndarray, destination: Path, *,
+                        strip_hydrogens: bool = False) -> None:
         """Write author-ID CIF, with occupancy=1 for generated computational atoms."""
         import gemmi
         with Path(destination).open("w") as f:
             self.app.PDBxFile.writeFile(self.topology,positions*self.unit.nanometer,f,keepIds=True)
         structure=gemmi.read_structure(str(destination))
+        if strip_hydrogens:
+            structure.remove_hydrogens()
         for chain in structure[0]:
             for residue in chain:
                 for atom in residue: atom.occ=1.
@@ -1502,58 +1587,6 @@ class AllAtomInterfaceQUBOBuilder:
                 raise AssertionError("Perturbed chi1 does not match requested rotation")
             record.append(dict(residue_id=rid,seed=seed,chi1_before=old,chi1_after=new,delta_degrees=degrees))
         return positions,record
-
-    def relax_cdr_loop(self, destination: Path, cdr_residues: Sequence[str], *,
-                       iterations: int = 100, restraint_k: float = 100.) -> dict[str, Any]:
-        """Stage 2: loop atoms plus Active sidechains move; weak BB restraint to stage 1.
-
-        k is kJ/mol/nm^2; potential is k/2*distance^2. Loop side chains and H
-        move with their backbone to avoid stretching bonds to immobilized atoms.
-        """
-        if iterations <= 0 or restraint_k <= 0 or not cdr_residues:
-            raise ValueError("Stage 2 requires mapped CDR residues and positive controls")
-        parsed=self.app.PDBxFile(str(destination))
-        positions=np.asarray(parsed.positions.value_in_unit(self.unit.nanometer))
-        movable=set(self.movable); backbone=[]; found=set()
-        for residue in self.topology.residues():
-            rid=f"{residue.chain.id}:{residue.id}{residue.insertionCode.strip()}"
-            if rid in cdr_residues:
-                found.add(rid)
-                for atom in residue.atoms():
-                    movable.add(atom.index)
-                    if atom.name in ('N','CA','C','O'): backbone.append(atom.index)
-        if found!=set(cdr_residues): raise ValueError("CDR residue topology mapping failed")
-        system=self.mm.XmlSerializer.deserialize(self.mm.XmlSerializer.serialize(self.system))
-        frozen=sorted(set(range(len(positions)))-movable)
-        for i in frozen: system.setParticleMass(i,0)
-        force=self.mm.CustomExternalForce('0.5*k*((x-x0)^2+(y-y0)^2+(z-z0)^2)')
-        force.addGlobalParameter('k',restraint_k)
-        for name in ('x0','y0','z0'): force.addPerParticleParameter(name)
-        for i in backbone: force.addParticle(i,positions[i].tolist())
-        system.addForce(force)
-        integrator=self.mm.VerletIntegrator(.001)
-        context=_openmm_context(self.mm, system, integrator)
-        context.setPositions(positions*self.unit.nanometer)
-        initial=float(context.getState(getEnergy=True).getPotentialEnergy().value_in_unit(self.unit.kilocalories_per_mole))
-        self.mm.LocalEnergyMinimizer.minimize(context,10.,iterations)
-        state=context.getState(getPositions=True,getEnergy=True,getForces=True)
-        final=np.asarray(state.getPositions(asNumpy=True).value_in_unit(self.unit.nanometer))
-        augmented=float(state.getPotentialEnergy().value_in_unit(self.unit.kilocalories_per_mole))
-        force_quality=relaxation_force_audit(
-            np.asarray(state.getForces(asNumpy=True).value_in_unit(
-                self.unit.kilojoules_per_mole/self.unit.nanometer)),movable,iterations=iterations)
-        del context,integrator
-        if not np.allclose(final[frozen],positions[frozen],atol=1e-10,rtol=0):
-            raise AssertionError('Stage 2 moved frozen atoms')
-        if augmented>initial+1e-4: raise ValueError('Stage 2 raised restrained objective')
-        self.write_structure(positions,Path(destination).with_name(Path(destination).stem+'_stage1.cif'))
-        self.write_structure(final,destination)
-        return dict(stage2_iterations=iterations,stage2_restraint_k_kj_mol_nm2=restraint_k,
-            stage2_physical_energy_kcal=self.energy(final),stage2_restrained_energy_kcal=augmented,
-            stage2_force_quality=force_quality,
-            stage2_physical_quality=topology_geometry_audit(self.topology,final),
-            stage2_backbone_displacement_angstrom=float(10*np.sqrt(np.mean(np.sum((final[backbone]-positions[backbone])**2,axis=1)))),
-            stage2_frozen_atoms=len(frozen))
 
     def relax_positions(self, positions: np.ndarray, destination: Path, *,
                         minimize_iterations: int = 200) -> dict[str, Any]:

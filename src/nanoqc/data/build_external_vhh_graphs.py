@@ -42,6 +42,7 @@ from scipy.spatial import cKDTree
 import nanoqc.data.audit_all_datasets as audit
 import nanoqc.data.build_final_pyg_dataset as builder
 from nanoqc.common.repo_io import sha256_file as sha256
+from nanoqc.data.safe_graph_load import load_graph
 
 SUBSET = "external_vhh"
 IMGT_CDRS = {"cdr1": (27, 38), "cdr2": (56, 65), "cdr3": (105, 117)}
@@ -317,7 +318,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             graph = build_graph(prepared, pdb, source)
             path = args.out_dir / f"{SUBSET}__{pdb.upper()}.pt"
             torch.save(graph, path)
-            loaded = torch.load(path, map_location="cpu", weights_only=False)
+            loaded = load_graph(path)
             builder.validate_graph(loaded)
             built.append(dict(pdb_id=pdb, path=path.name, sha256=sha256(path), nodes=int(graph.num_nodes),
                               vhh_chain=row["vhh_chain"], antigen_chains=prepared["antigen_chains"],

@@ -801,6 +801,10 @@ class DataStagesMixin:
                 "--fold", str(holdout_cfg.get("fold", 1)),  # "1" or "1,2" (A13)
                 "--min-clusters", str(holdout_cfg.get("min_components", 10)),
                 "--min-train-components", str(holdout_cfg.get("min_train_components", 20)),
+                "--vhh-identity-threshold", str(self.config["queue_freeze"]["homology_isolation"].get("vhh_full_chain_identity", 0.80)),
+                "--cdr-h3-identity-threshold", str(self.config["queue_freeze"]["homology_isolation"].get("cdr_h3_identity", 0.50)),
+                "--antigen-identity-threshold", str(self.config["queue_freeze"]["homology_isolation"].get("antigen_identity", 0.30)),
+                "--antigen-min-length-coverage", str(self.config["queue_freeze"]["homology_isolation"].get("antigen_min_length_coverage", 0.70)),
                 "--out-json", str(holdout_json),
             ]
             holdout_rc, holdout_log = self._run_subprocess("carve_holdout_clusters", holdout_argv)

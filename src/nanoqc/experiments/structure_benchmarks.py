@@ -194,6 +194,7 @@ def _allatom_experiment_main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--qaoa-objective",choices=("mean","cvar"),default="cvar")
     parser.add_argument("--cvar-alpha",type=float,default=.1)
     parser.add_argument("--parameter-scale",choices=("max_coefficient","feasible_iqr"),default="max_coefficient")
+    parser.add_argument("--mixer-type",choices=("complete","strang","ring","trotter_ordered"),default="complete")
     parser.add_argument("--relax-iterations",type=int,default=200)
     parser.add_argument("--solvent-model",choices=("vacuum","gbn2"),default="vacuum")
     parser.add_argument("--structure-force-field",choices=sorted(STRUCTURE_FORCE_FIELDS),default=DEFAULT_STRUCTURE_FORCE_FIELD)
@@ -288,7 +289,8 @@ def _allatom_experiment_main(argv: Optional[Sequence[str]] = None) -> int:
         quantum_instance=qubo.to_quantum_instance()
         sampler=XYMixerQAOASampler.from_instance(
             quantum_instance,simulation_mode="subspace",p=args.qaoa_depth,
-            seed=optimize_seed,shots=args.outputs,initial_state="wstate")
+            seed=optimize_seed,shots=args.outputs,initial_state="wstate",
+            mixer_type=args.mixer_type)
         truth=sampler.enumerate_ground_states();energies=sampler.feasible_energy_map()
         records=[]
         def evaluate(path):
@@ -300,7 +302,7 @@ def _allatom_experiment_main(argv: Optional[Sequence[str]] = None) -> int:
         relax_only=builder.relax_positions(builder.base_positions,relax_only_path,
                                            minimize_iterations=args.relax_iterations)
         if args.loop_relax_iterations:
-            relax_only.update(builder.relax_cdr_loop(relax_only_path,case.get('cdr3_residues',[]),iterations=args.loop_relax_iterations))
+            raise ValueError("loop_relax_iterations > 0 is unsupported; fixed-backbone protocol requires 0")
         _ablation_atomic_json(out/"relax_only_result.json",dict(relaxation=relax_only,
             **_structure_quality_assessment(relax_only),
             structure_after_relaxation=evaluate(relax_only_path) if reference else None))
@@ -358,8 +360,6 @@ def _allatom_experiment_main(argv: Optional[Sequence[str]] = None) -> int:
                 selected=min(counts,key=lambda bits:(energies[bits],bits))
                 prediction=out/(method+"_relaxed.cif")
                 relaxation=builder.reconstruct(selected,prediction,minimize_iterations=args.relax_iterations)
-                if args.loop_relax_iterations:
-                    relaxation.update(builder.relax_cdr_loop(prediction,case.get('cdr3_residues',[]),iterations=args.loop_relax_iterations))
                 if sum(counts.values()) != args.outputs:
                     raise AssertionError('Solver output budget mismatch')
                 frequencies=np.array(list(counts.values()),dtype=float)/args.outputs
@@ -483,6 +483,7 @@ def _recovery_benchmark_main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--qaoa-objective",choices=("mean","cvar"),default="cvar")
     parser.add_argument("--cvar-alpha",type=float,default=.1)
     parser.add_argument("--parameter-scale",choices=("max_coefficient","feasible_iqr"),default="max_coefficient")
+    parser.add_argument("--mixer-type",choices=("complete","strang","ring","trotter_ordered"),default="complete")
     args=parser.parse_args(argv)
     if len(args.seeds)!=len(set(args.seeds)) or min(args.seeds)<0:
         parser.error("Use unique nonnegative seeds")
@@ -492,8 +493,6 @@ def _recovery_benchmark_main(argv: Optional[Sequence[str]] = None) -> int:
         parser.error("--sample-seeds must match --seeds length")
     if args.measurement_seeds is not None and len(args.measurement_seeds)!=len(args.seeds):
         parser.error("--measurement-seeds must match --seeds length")
-    if not 0<args.min_perturb_degrees<=args.max_perturb_degrees<=180:
-        parser.error("Invalid perturbation angle range")
     if not 0 < args.min_perturb_degrees <= args.max_perturb_degrees <= 180:
         parser.error("Invalid perturbation angle range")
     if args.perturbation_max_attempts < 1:
@@ -571,7 +570,8 @@ def _recovery_benchmark_main(argv: Optional[Sequence[str]] = None) -> int:
                             + " recovery; first deterministic perturbation satisfying the existing "
                             "A24/A28 absolute-distance floors and the all-atom near-coincidence floor; "
                             "no energy/reference/solver-based selection")
-                        generator.write_structure(positions, perturbed)
+                        # C2 fix: strip native-placed hydrogens before writing perturbed_input.cif.
+                        generator.write_structure(positions, perturbed, strip_hydrogens=True)
                         _ablation_atomic_json(metadata, dict(
                             seed=seed, angles=angles, structure_sha256=_ablation_digest(perturbed),
                             attempts_sha256=_ablation_digest(attempts_path),
@@ -603,6 +603,7 @@ def _recovery_benchmark_main(argv: Optional[Sequence[str]] = None) -> int:
                         "--optimize-seed",str(optimize_seed),"--measurement-seed",str(measurement_seed),"--sample-seed",str(sample_seed),
                         "--loop-relax-iterations",str(args.loop_relax_iterations),
                         "--solvent-model",args.solvent_model,"--structure-force-field",args.structure_force_field,
+                        "--mixer-type",args.mixer_type,
                         *(["--eval-shots",str(args.eval_shots)] if args.eval_shots else []),
                         *(["--robust-qaoa","--qaoa-restarts",str(args.qaoa_restarts),
                            "--qaoa-objective",args.qaoa_objective,"--cvar-alpha",str(args.cvar_alpha),

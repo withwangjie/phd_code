@@ -31,7 +31,15 @@ from torch_geometric.data import Data, Batch
 import nanoqc.data.audit_all_datasets as audit
 from nanoqc.data import graph_build_parallel
 from nanoqc.common.repo_io import sha256_file as sha256, REPO_ROOT
-from nanoqc.data.sequence_identity import nw_identity, length_coverage, partner_orientations, partner_roles_anchored
+from nanoqc.data.safe_graph_load import load_graph
+from nanoqc.data.sequence_identity import (
+    SUBDOMAIN_CONTAINMENT_THRESHOLD,
+    length_coverage,
+    nw_identity,
+    partner_orientations,
+    partner_roles_anchored,
+    subdomain_containment_identity,
+)
 
 # Names from the split-out modules that this module or its callers use.
 from nanoqc.data.complex_extraction import (  # noqa: E402,F401
@@ -118,13 +126,14 @@ def _global_identity_cached(a: str, b: str) -> float:
 
 
 def global_identity(a: str, b: str, *, min_length_coverage: float = 0.0) -> float:
-    """Global identity with an explicit pre-alignment length-coverage gate."""
+    """Global identity with an explicit pre-alignment length-coverage gate and H4 subdomain containment."""
     a,b=str(a or ''),str(b or '')
     if not a or not b:
         return 0.0
     coverage=length_coverage(a,b)
     if coverage < min_length_coverage:
-        return 0.0
+        containment = subdomain_containment_identity(a, b)
+        return containment if containment >= SUBDOMAIN_CONTAINMENT_THRESHOLD else 0.0
     return _global_identity_cached(*sorted((a,b)))
 
 
@@ -443,7 +452,7 @@ def save_graph(row, split, output, pair=None, cluster_id='', family_structure_cl
         path=output/'graphs'/split/name
         existing=path.exists()
         if RESUME and existing:
-            g=torch.load(path,map_location='cpu',weights_only=False);validate_graph(g)
+            g=load_graph(path);validate_graph(g)
             if g.source_id!=row['id'] or g.split!=split or g.graph_version!=VERSION:
                 raise ValueError('Resume metadata mismatch')
             if getattr(g,'family_structure_cluster','') != str(family_structure_cluster or ''):
@@ -455,7 +464,7 @@ def save_graph(row, split, output, pair=None, cluster_id='', family_structure_cl
             g=make_graph(row,split,pair,family_structure_cluster=family_structure_cluster)
             torch.save(g,path)
         # Read-back validation ensures these are actual loadable PyG Data objects.
-        loaded=torch.load(path,map_location='cpu',weights_only=False);validate_graph(loaded)
+        loaded=load_graph(path);validate_graph(loaded)
         if not torch.equal(loaded.pos,g.pos) or not torch.equal(loaded.edge_index,g.edge_index):raise ValueError('serialization mismatch')
         record=dict(split=split,path=str(path.relative_to(output)),source_id=row['id'],pdb_id=g.pdb_id,subset_source=row['subset'],nodes=g.num_nodes,
             directed_edges=g.num_edges,undirected_edges=g.num_edges//2,density=g.num_edges/(g.num_nodes*(g.num_nodes-1)),bytes=path.stat().st_size,
@@ -786,7 +795,7 @@ def main():
         # All pairwise details (row i: hard[i] against each earlier hard[j]) are
         # computed in parallel; the greedy scan below reads the same pairs in
         # the same order as before (A35).
-        hard_sequences=[graph_build_parallel.sequences(torch.load(output/r['path'],map_location='cpu',weights_only=False))
+        hard_sequences=[graph_build_parallel.sequences(load_graph(output/r['path']))
                         for r in hard_records]
         with graph_build_parallel.pool(args.workers,reference=hard_sequences) as executor:
             hard_table=list(executor.map(graph_build_parallel.reference_row,range(len(hard_sequences)),chunksize=4))
@@ -864,7 +873,7 @@ def main():
                 if error:failures.append(error)
                 if i%200==0:print(f'Train {i}/{len(train)}, elapsed {time.time()-start:.0f}s',flush=True)
         hard_records=[r for r in manifest if r['split']=='test_snac_hard']
-        hard_sequences=[graph_build_parallel.sequences(torch.load(output/r['path'],map_location='cpu',weights_only=False))
+        hard_sequences=[graph_build_parallel.sequences(load_graph(output/r['path']))
                         for r in hard_records]
         hard_clusters=set()
         if cluster_map is not None:
@@ -880,7 +889,7 @@ def main():
         cross_max=dict(vhh_full_chain_identity=0.0,cdr_h3_loop_identity=0.0,antigen_full_chain_identity=0.0)
         retained_cross_max=dict(cross_max)
         # Each training graph against every hard graph, in parallel, details in hard order (A35).
-        train_sequences=[graph_build_parallel.sequences(torch.load(output/r['path'],map_location='cpu',weights_only=False))
+        train_sequences=[graph_build_parallel.sequences(load_graph(output/r['path']))
                          for r in train_records]
         with graph_build_parallel.pool(args.workers,reference=hard_sequences) as executor:
             train_details=list(executor.map(graph_build_parallel.homology_row,train_sequences,chunksize=4))
@@ -939,7 +948,7 @@ def main():
             sample_rows=[r for r in manifest if r['split']==split][:2]
             if not sample_rows:
                 continue
-            sample=[torch.load(output/r['path'],weights_only=False,map_location='cpu') for r in sample_rows]
+            sample=[load_graph(output/r['path']) for r in sample_rows]
             batched=Batch.from_data_list(sample);_require(batched.num_nodes==sum(g.num_nodes for g in sample),f'PyG batch read-back failed for split {split}')
         summary.update(validation=dict(all_graphs_read_back=True,
             db55_auxiliary_enabled=bool(args.include_db55_auxiliary),

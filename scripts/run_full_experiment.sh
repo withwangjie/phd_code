@@ -23,7 +23,7 @@
 # Supported run controls are forwarded to run_full_experiment.py. The launcher
 # owns --config and --run-dir because they must match the preflight/provenance.
 #
-set -eo pipefail
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Repository root: holds configs/, docs/, src/, .venv and .runtime/.
@@ -122,7 +122,7 @@ elif [ -f "${REPO_ROOT}/.venv/Scripts/activate" ] && [ -f "${REPO_ROOT}/.venv/Sc
     # shellcheck disable=SC1091
     source "${REPO_ROOT}/.venv/Scripts/activate"
 else
-    SHARED_VENV="/data/quantum-protein/.venv"
+    SHARED_VENV="/data/phd_code/.venv"
     if [ -f "${SHARED_VENV}/bin/activate" ] && [ -x "${SHARED_VENV}/bin/python" ]; then
         # shellcheck disable=SC1091
         source "${SHARED_VENV}/bin/activate"

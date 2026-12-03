@@ -133,8 +133,11 @@ def _nonbonded_energy(
         config.dielectric_base
         + config.dielectric_slope * config.cutoff_angstrom
     )
+    shifted_distance = math.sqrt(
+        config.cutoff_angstrom ** 2 + config.softcore_delta_angstrom ** 2
+    )
     coulomb_shift = COULOMB_KCAL_ANGSTROM * charge_product / (
-        cutoff_dielectric * config.cutoff_angstrom
+        cutoff_dielectric * shifted_distance
     )
     coulomb = np.clip(
         coulomb - coulomb_shift,

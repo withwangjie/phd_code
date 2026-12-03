@@ -17,6 +17,7 @@ the scalar interface-score output).
 
 from __future__ import annotations
 from nanoqc.common.device_errors import raise_if_resource_error
+from nanoqc.data.safe_graph_load import load_checkpoint_safe
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -773,7 +774,7 @@ def load_interface_scorer(
         return scorer, ModelLoadInfo("default_initialization", checkpoint_path, warning=warning)
 
     try:
-        payload = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+        payload = load_checkpoint_safe(checkpoint_path, map_location="cpu")
         model_config: Dict[str, Any] = {}
         if isinstance(payload, Mapping) and isinstance(payload.get("model_config"), Mapping):
             allowed = {

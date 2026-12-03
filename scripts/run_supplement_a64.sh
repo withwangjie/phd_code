@@ -8,17 +8,19 @@
 # nothing else is run; (2) noise sensitivity and (3) budget-optimised classical
 # baselines on CPU; (4) the CHARMM36 and unshielded-ff14SB arms on the GPUs.
 # Writes only under <run>/analysis/a64/; never changes stage status.
-set -eo pipefail
+set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "$REPO_ROOT"
 export PYTHONPATH="${REPO_ROOT}/src${PYTHONPATH:+:${PYTHONPATH}}"
+# shellcheck source=scripts/third_party_warning_policy.sh
+source "${SCRIPT_DIR}/third_party_warning_policy.sh"
 [ -f .venv/bin/activate ] && source .venv/bin/activate
 
 [ $# -ge 1 ] || { echo "usage: $0 <run directory or name> [--workers N]" >&2; exit 2; }
 RUN="$1"; shift; [ -d "$RUN" ] || RUN="runs/$RUN"
 [ -f "$RUN/run_manifest.json" ] || { echo "not a run directory: $RUN" >&2; exit 2; }
-WORKERS="$(python -c 'import os; print(max(1, (os.cpu_count() or 2) - 2))')"
+WORKERS="$(python -c 'import os; print(min(64, max(1, (os.cpu_count() or 8) - 8)))')"
 while [ $# -gt 0 ]; do case "$1" in --workers) WORKERS="$2"; shift 2;; *) echo "unknown option $1" >&2; exit 2;; esac; done
 OUT="$RUN/analysis/a64"; mkdir -p "$OUT"
 log() { echo "[a64 $(date +%H:%M:%S)] $*" | tee -a "$OUT/run.log"; }

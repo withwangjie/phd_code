@@ -112,6 +112,11 @@ def _validate_scientific_config(config: Dict[str, Any]) -> None:
         raise ValueError(
             "quantum_protocol.primary.parameter_scale must be max_coefficient or feasible_iqr"
         )
+    mixer_type=str(qprimary.get("mixer_type","complete"))
+    if mixer_type not in ("complete","strang","ring","trotter_ordered"):
+        raise ValueError(
+            f"quantum_protocol.primary.mixer_type must be complete/strang/ring/trotter_ordered, got {mixer_type!r}"
+        )
 
     objectives=[str(v) for v in qablation.get("objectives",[])]
     restarts=[int(v) for v in qablation.get("restarts",[])]

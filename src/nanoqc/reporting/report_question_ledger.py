@@ -164,14 +164,14 @@ def section_research_question_ledger(ctx: ReportContext) -> List[str]:
         for effect in secondary:
             lines.append(
                 f"| Q2 QAOA vs {effect.get('baseline')} ({effect.get('metric')}; secondary family) | "
-                f"qc_benchmark/statistics_outputs.json | mean difference {_fmt(effect.get('mean_difference'))}, "
+                f"statistics/statistics_outputs.json | mean difference {_fmt(effect.get('mean_difference'))}, "
                 f"clusters={effect.get('n_clusters')} | "
                 + verdict(effect.get("p_gatekeeping_adjusted"), effect.get("mean_difference"), alpha,
                           evidence_complete=qc_done,
                           **_direction_labels(str(effect.get("metric")), str(effect.get("baseline"))))
                 + " |")
     else:
-        lines.append("| Q2 QAOA vs classical (secondary family) | qc_benchmark/statistics_outputs.json | "
+        lines.append("| Q2 QAOA vs classical (secondary family) | statistics/statistics_outputs.json | "
                      "no secondary effects recorded | not established |")
     lines.append(f"| Q4 CVaR vs mean objective | qc_benchmark/metrics.csv | {_cvar_description(ctx)} | "
                  "descriptive (preregistered ablation; no hypothesis test) |")

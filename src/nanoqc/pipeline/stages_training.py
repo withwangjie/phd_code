@@ -653,7 +653,7 @@ class TrainingStagesMixin:
                             selected=[row for row in metrics if row.get("solver")==solver
                                       and row.get("budget_mode")=="matched_outputs"
                                       and (solver!="qaoa" or (row.get("qaoa_objective")=="cvar"
-                                          and int(float(row.get("qaoa_restarts",0) or 0))==4))]
+                                          and int(float(row.get("qaoa_restarts",0) or 0))==int(qprimary.get("restarts",4))))]
                             if not selected:
                                 failures.append(f"rotamer resolution {sites}/{states} lacks {solver} rows")
                                 continue

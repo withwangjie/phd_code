@@ -20,6 +20,7 @@ from torch import Tensor
 from torch.optim import AdamW
 from torch_geometric.loader import DataLoader
 from tqdm.auto import tqdm
+from nanoqc.data.safe_graph_load import load_checkpoint_safe
 from nanoqc.model.model_egnn_pruning import EGNNInterfaceScorer
 from nanoqc.model.egnn_metrics import BinaryMetrics, best_f1_threshold, classification_metrics, pr_auc_score_binary, roc_auc_score_binary
 
@@ -184,7 +185,7 @@ def verify_checkpoint(path: Path, device: torch.device) -> Mapping[str, Any]:
 
     if not path.is_file() or path.stat().st_size <= 0:
         raise RuntimeError(f"Checkpoint was not created correctly: {path}")
-    payload = torch.load(path, map_location="cpu", weights_only=False)
+    payload = load_checkpoint_safe(path, map_location="cpu")
     required = {"model_config", "model_state_dict", "epoch", "validation_metrics"}
     missing = required.difference(payload)
     if missing:

@@ -11,18 +11,26 @@ from pathlib import Path
 from typing import List, Sequence, Tuple
 import torch
 
-from nanoqc.data.sequence_identity import nw_identity, length_coverage, partner_roles_anchored
+from nanoqc.data.safe_graph_load import load_graph
+from nanoqc.data.sequence_identity import (
+    SUBDOMAIN_CONTAINMENT_THRESHOLD,
+    length_coverage,
+    nw_identity,
+    partner_roles_anchored,
+    subdomain_containment_identity,
+)
 
 
 def _sequence_identity(a: str, b: str, *, min_length_coverage: float = 0.0) -> float:
-    """Symmetric global identity over alignment length with an explicit length gate."""
+    """Symmetric global identity over alignment length with an explicit length gate and H4 containment."""
 
     a, b = str(a or ""), str(b or "")
     if not a or not b:
         return 0.0
     coverage = length_coverage(a, b)
     if coverage < min_length_coverage:
-        return 0.0
+        containment = subdomain_containment_identity(a, b)
+        return containment if containment >= SUBDOMAIN_CONTAINMENT_THRESHOLD else 0.0
     if a == b:
         return 1.0
     return nw_identity(a, b, saturation_message="alignment score saturation while building the split")
@@ -49,7 +57,7 @@ def _split_records(paths: Sequence[Path]) -> List[Tuple]:
     """Per-graph isolation fields, loaded once and shared by every consumer."""
     records = []
     for path in paths:
-        data = torch.load(path, map_location="cpu", weights_only=False)
+        data = load_graph(path)
         vhh = tuple(sorted(set(str(s) for s in getattr(data, "vhh_sequences", []) if str(s))))
         antigen = tuple(sorted(set(str(s) for s in getattr(data, "antigen_sequences", []) if str(s))))
         if not vhh or not antigen:
@@ -72,7 +80,7 @@ def _family_structure_assignment_digest(paths: Sequence[Path]) -> str:
     """Hash graph-name/PDB/family assignments that govern component splitting."""
     digest=hashlib.sha256()
     for path in sorted(paths,key=lambda p:p.name.lower()):
-        data=torch.load(path,map_location="cpu",weights_only=False)
+        data=load_graph(path)
         family=str(getattr(data,"family_structure_cluster","") or "")
         pdb=str(getattr(data,"pdb_id","") or "").lower()
         if not family or not pdb:

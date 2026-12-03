@@ -25,6 +25,7 @@ def _paired_statistics_main(argv: Optional[Sequence[str]] = None) -> int:
     """Analyse complete within-case pairs; average repeats within PDB/cluster."""
     parser = argparse.ArgumentParser(description="Formal pre-registered paired cluster statistics")
     parser.add_argument("--results-dir",type=Path,required=True)
+    parser.add_argument("--out-dir",type=Path,default=None,help="Optional output directory (defaults to --results-dir)")
     parser.add_argument("--resamples",type=int,default=10000)
     parser.add_argument("--seed",type=int,default=DEFAULT_MASTER_SEED)
     parser.add_argument("--cluster-map",type=Path,help="JSON mapping every PDB ID to antigen/sequence-family cluster")
@@ -154,7 +155,9 @@ def _paired_statistics_main(argv: Optional[Sequence[str]] = None) -> int:
         lines.append(f"| {e['baseline']} | {e['metric']} | {e['n_clusters']} | {e['mean_difference']:.6g} | {e['ci_low']}, {e['ci_high']} | {e['p_value']} | {e.get('p_holm')} |")
     lines += ["", "Pair/exclusion counts: "+json.dumps(dict(pairs=dict(pair_count),excluded=dict(skipped))),
         "", "Methods reference: https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.permutation_test.html"]
-    out=args.results_dir/("statistics_"+args.budget_mode)
+    out_dir = args.out_dir or args.results_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out=out_dir/("statistics_"+args.budget_mode)
     with FileLock(str(out)+".lock",timeout=0):
         _ablation_atomic_json(out.with_suffix(".json"),payload)
         temp=out.with_suffix(".md.tmp")

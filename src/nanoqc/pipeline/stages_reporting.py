@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
+import os
 
 from nanoqc.common.seed_streams import derive_streams, derive_child_seed
 from nanoqc.common.repo_io import module_name
@@ -87,10 +88,12 @@ class ReportingStagesMixin:
                 continue
             if failures:
                 continue
+            stats_out_dir = (self.run_dir / "statistics") if results_dir == (self.run_dir / "qc_benchmark") else results_dir
             for budget_mode in budget_modes:
                 argv = [
                     self.venv_python, "-m", module_name("batch_benchmark_hard_set.py"), "--paired-statistics",
                     "--results-dir", str(results_dir),
+                    "--out-dir", str(stats_out_dir),
                     "--resamples", str(cfg.get("resamples", 10000)),
                     "--seed", str(derive_child_seed(streams["inference"], "paired_statistics", budget_mode)),
                     "--budget-mode", budget_mode,
@@ -109,27 +112,27 @@ class ReportingStagesMixin:
                     failures.append(f"Missing required run-local cluster map for statistics: {cluster_path}")
                     continue
                 argv += ["--cluster-map", str(cluster_path)]
-                paired_jobs.append((results_dir,budget_mode,argv))
+                paired_jobs.append((stats_out_dir,budget_mode,argv))
         def run_paired_mode(job):
-            results_dir,budget_mode,argv=job
+            stats_out_dir,budget_mode,argv=job
             returncode,log_path=self._run_subprocess(
-                f"statistics_{results_dir.name}_{budget_mode}",argv)
-            return results_dir,budget_mode,argv,returncode,log_path
+                f"statistics_{stats_out_dir.name}_{budget_mode}",argv)
+            return stats_out_dir,budget_mode,argv,returncode,log_path
         paired_workers=max(1,min(len(paired_jobs),int(self.config.get("hardware",{}).get(
             "statistics_mode_workers",1))))
         with concurrent.futures.ThreadPoolExecutor(max_workers=paired_workers) as pool:
-            for results_dir,budget_mode,argv,returncode,log_path in pool.map(run_paired_mode,paired_jobs):
+            for stats_out_dir,budget_mode,argv,returncode,log_path in pool.map(run_paired_mode,paired_jobs):
                 logs.append(str(log_path)); argvs.append(argv)
                 expected = [
-                    results_dir / f"statistics_{budget_mode}.json",
-                    results_dir / f"statistics_{budget_mode}.md",
+                    stats_out_dir / f"statistics_{budget_mode}.json",
+                    stats_out_dir / f"statistics_{budget_mode}.md",
                 ]
                 artifacts_ok, artifact_detail = self._artifacts_present(expected)
                 if returncode != 0:
-                    failures.append(f"{results_dir.name}/{budget_mode} exited {returncode} (see {log_path})")
+                    failures.append(f"{stats_out_dir.name}/{budget_mode} exited {returncode} (see {log_path})")
                 elif not artifacts_ok:
                     failures.append(
-                        f"{results_dir.name}/{budget_mode} did not produce required statistics artifacts: "
+                        f"{stats_out_dir.name}/{budget_mode} did not produce required statistics artifacts: "
                         f"{artifact_detail} (see {log_path})")
                 else:
                     stats_payload=json.loads(expected[0].read_text(encoding="utf-8"))
@@ -137,7 +140,7 @@ class ReportingStagesMixin:
                     denominator_failures=paired_denominator_failures(exclusions,budget_mode)
                     if denominator_failures:
                         failures.append(
-                            f"{results_dir.name}/{budget_mode}: paired-statistics denominator "
+                            f"{stats_out_dir.name}/{budget_mode}: paired-statistics denominator "
                             f"is incomplete: {denominator_failures}"
                             +"".join(f"; {c['baseline']} {c['pdb']} ({c['file']}): "
                                      f"{c['elapsed_seconds']:.3g}s for a {c['budget_seconds']:.3g}s budget"
@@ -154,7 +157,7 @@ class ReportingStagesMixin:
                     min_qc_clusters=int(cfg.get("min_qc_clusters",10))
                     if observed_clusters < min_qc_clusters:
                         failures.append(
-                            f"{results_dir.name}/{budget_mode}: primary coarse contrast "
+                            f"{stats_out_dir.name}/{budget_mode}: primary coarse contrast "
                             f"{cfg.get('primary_qc_baseline','sa')}/{cfg.get('primary_qc_metric','log10_qts99')} "
                             f"has {observed_clusters} independent clusters; requires >= {min_qc_clusters}")
         scaling_json=self.run_dir/"statistics"/"quantum_scaling_statistics.json"
@@ -199,7 +202,9 @@ class ReportingStagesMixin:
                 # size QAOA ground-state amplification and its scaling slope)
                 # are Holm-adjusted on their own; every QAOA-vs-classical
                 # effect is secondary and gated behind them.
-                output_stats_path=self.run_dir / "qc_benchmark" / "statistics_outputs.json"
+                output_stats_path = self.run_dir / "statistics" / "statistics_outputs.json"
+                if not output_stats_path.is_file():
+                    output_stats_path = self.run_dir / "qc_benchmark" / "statistics_outputs.json"
                 if output_stats_path.is_file():
                     output_payload=json.loads(output_stats_path.read_text(encoding="utf-8"))
                     scaling_primary=scaling_payload.get("primary",{}) or {}
@@ -232,15 +237,21 @@ class ReportingStagesMixin:
                         "energy queries are not equivalent computational costs")
                     output_payload["multiplicity_procedure"]=family_note
                     output_payload["multiplicity_primary_family"]=sorted(primary_family)
-                    output_stats_path.write_text(json.dumps(output_payload,indent=2,sort_keys=True)+"\n",encoding="utf-8")
+                    out_tmp = output_stats_path.with_suffix(".json.tmp")
+                    out_tmp.write_text(json.dumps(output_payload,indent=2,sort_keys=True)+"\n",encoding="utf-8")
+                    os.replace(out_tmp, output_stats_path)
                     scaling_payload["multiplicity_procedure"]=family_note
                     scaling_payload["multiplicity_primary_family"]=sorted(primary_family)
                     scaling_payload["primary"]=scaling_primary
                     scaling_payload["primary_amplification"]=amplification_primary
-                    scaling_json.write_text(json.dumps(scaling_payload,indent=2,sort_keys=True)+"\n",encoding="utf-8")
-                    scaling_md.write_text(scaling_md.read_text(encoding="utf-8")+
+                    s_tmp = scaling_json.with_suffix(".json.tmp")
+                    s_tmp.write_text(json.dumps(scaling_payload,indent=2,sort_keys=True)+"\n",encoding="utf-8")
+                    os.replace(s_tmp, scaling_json)
+                    md_tmp = scaling_md.with_suffix(".md.tmp")
+                    md_tmp.write_text(scaling_md.read_text(encoding="utf-8")+
                         f"\nMultiplicity: {family_note}; gatekeeping-adjusted scaling p="
                         f"{scaling_primary.get('p_gatekeeping_adjusted')}.\n",encoding="utf-8")
+                    os.replace(md_tmp, scaling_md)
         else:
             failures.append(f"Quantum scaling statistics require run-local cluster map: {cluster_path}")
 

@@ -30,7 +30,9 @@ from tqdm.auto import tqdm
 from nanoqc.model.model_egnn_pruning import (  # re-exported: historical import location
     assert_checkpoint_graph_compatible, load_interface_scorer,
 )
-from nanoqc.solvers.qaoa_interface_sampler import XYMixerQAOASampler, GROUND_ENERGY_TOLERANCE, MAX_QAOA_DEPTH
+from nanoqc.solvers.qaoa_interface_sampler import (
+    GROUND_ENERGY_TOLERANCE, MAX_QAOA_DEPTH, VALID_MIXER_TYPES, XYMixerQAOASampler,
+)
 from nanoqc.qubo.subgraph_to_qubo import InterfaceQUBOBuilder, ForceFieldConfig, EnergyCalibration
 from nanoqc.quantum.resource_estimation import estimate_qaoa_resources
 import itertools
@@ -44,40 +46,21 @@ from nanoqc.experiments.calibration_fit import fit_energy_calibration_csv
 
 def _ablation_classical_counts(sampler: Any, reads: int, seed: int,
                      greedy: bool, max_passes: int) -> tuple[dict, int]:
-    """Uniform feasible sampling or multi-start coordinate descent."""
+    """Uniform feasible sampling or fast O(S)-delta multi-start coordinate descent."""
+    if greedy:
+        counts, evaluations, _, _ = sampler.greedy_search(
+            num_reads=reads, max_passes=max_passes, seed=seed
+        )
+        return counts, evaluations
     rng = np.random.default_rng(seed)
     groups = list(sampler.site_to_variables.values())
     counts: Counter = Counter()
-    evaluations = 0
     for _ in range(reads):
         chosen = [int(rng.choice(g)) for g in groups]
         bits = np.zeros(sampler.num_variables, dtype=np.int8)
         bits[chosen] = 1
-        if greedy:
-            current = sampler.physical_energy(bits)
-            evaluations += 1
-            for _ in range(max_passes):
-                changed = False
-                for site in rng.permutation(len(groups)):
-                    old = chosen[site]
-                    best, best_e = old, current
-                    for proposal in groups[site]:
-                        if proposal == old:
-                            continue
-                        trial = bits.copy()
-                        trial[old], trial[proposal] = 0, 1
-                        value = sampler.physical_energy(trial)
-                        evaluations += 1
-                        if value < best_e - 1e-12:
-                            best, best_e = proposal, value
-                    if best != old:
-                        bits[old], bits[best] = 0, 1
-                        chosen[site], current = best, best_e
-                        changed = True
-                if not changed:
-                    break
         counts[tuple(map(int, bits))] += 1
-    return dict(counts), evaluations
+    return dict(counts), 0
 
 
 QTS_TARGET_CONFIDENCE = 0.99
@@ -140,8 +123,25 @@ def load_transfer_parameters(path: Path) -> dict:
     return payload
 
 
-def transfer_key(depth: int, active_sites: int) -> str:
+def transfer_key(depth: int, active_sites: int, *, mixer_type: Optional[str] = None,
+                 pruning: Optional[str] = None) -> str:
+    if mixer_type and pruning:
+        return f"m{mixer_type}_p{int(depth)}_sites{int(active_sites)}_{pruning}"
     return f"p{int(depth)}_sites{int(active_sites)}"
+
+
+def _lookup_transfer_entry(payload: Optional[dict], *, depth: int, active_sites: int,
+                           mixer_type: str, pruning: str) -> Optional[dict]:
+    if not payload:
+        return None
+    entries = payload.get("entries") or {}
+    for key in (
+        transfer_key(depth, active_sites, mixer_type=mixer_type, pruning=pruning),
+        transfer_key(depth, active_sites),
+    ):
+        if key in entries:
+            return entries[key]
+    return None
 
 
 def _exact_ground_metrics(sampler: Any, parameters: np.ndarray, truth: Any) -> dict:
@@ -241,18 +241,20 @@ def _ablation_run_case(data: Any, scorer: Any, config: dict, args: Any, artifact
     optimize_seed = config.get("optimize_seed", config["seed"])
     measurement_seed = config.get("measurement_seed", config["seed"])
     sample_seed = config.get("sample_seed", config["seed"])
-    # ONE sampler instance: XYMixerQAOASampler.optimize_robust/.sample/
-    # .simulated_annealing already accept explicit optimize_seed/
-    # measurement_seed/sample_seed overrides directly, so a second instance
-    # is not needed -- the base constructor seed below is only the fallback
-    # used if a call site ever omits an explicit override.
+    mixer_type = str(getattr(args, "mixer_type", "complete") or "complete")
+    permute_variables = bool(getattr(args, "permute_variables", False))
+    config = dict(config, mixer_type=mixer_type, permute_variables=permute_variables)
     sampler = XYMixerQAOASampler.from_instance(
-        quantum_instance,p=config["depth"],seed=optimize_seed,
-        shots=args.outputs[0],initial_state="wstate",
-        simulation_mode="subspace",device_name="default.qubit")
+        quantum_instance, p=config["depth"], seed=optimize_seed,
+        shots=args.outputs[0], initial_state="wstate",
+        simulation_mode="subspace", device_name="default.qubit",
+        mixer_type=mixer_type)
+    if permute_variables:
+        sampler = sampler.with_permuted_variables(int(optimize_seed))
     built = time.perf_counter()
     truth = sampler.enumerate_ground_states()
     energies = sampler.feasible_energy_map()
+    hardness = sampler.compute_instance_hardness()
     oracle_seconds = time.perf_counter()-built
     low_ids = {s for s,e in energies.items() if e <= truth.energy+args.energy_window}
     assert low_ids
@@ -261,8 +263,11 @@ def _ablation_run_case(data: Any, scorer: Any, config: dict, args: Any, artifact
     optimizations = {}
     qaoa_cache = {}
     qaoa_exact = {}
+    solvers_list = ["qaoa", "sa", "uniform", "greedy"]
+    if getattr(args, "include_pt", False):
+        solvers_list.append("pt")
     for outputs in args.outputs:
-        for solver in ("qaoa", "sa", "uniform", "greedy"):
+        for solver in solvers_list:
             if solver == "qaoa":
                 for qaoa_objective, qaoa_restarts in itertools.product(args.qaoa_objective, args.qaoa_restarts):
                     cache_key=(qaoa_objective,qaoa_restarts)
@@ -350,6 +355,12 @@ def _ablation_run_case(data: Any, scorer: Any, config: dict, args: Any, artifact
                     sampled = sampler.simulated_annealing(num_reads=outputs, site_passes=args.sa_passes, seed=sample_seed, ground_state=truth)
                     counts = dict(sampled.counts)
                     queries = outputs*(1+proposals)
+                elif solver == "pt":
+                    pt_replicas = 8
+                    proposals = args.sa_passes * len(qubo.site_to_variables) * pt_replicas
+                    sampled = sampler.parallel_tempering(num_reads=outputs, site_passes=args.sa_passes, num_replicas=pt_replicas, seed=sample_seed + 202, ground_state=truth)
+                    counts = dict(sampled.counts)
+                    queries = outputs * (pt_replicas + proposals)
                 else:
                     counts, queries = _ablation_classical_counts(sampler, outputs, sample_seed+101,
                                                         solver=="greedy", args.greedy_passes)
@@ -375,8 +386,11 @@ def _ablation_run_case(data: Any, scorer: Any, config: dict, args: Any, artifact
                     optimization_energy_start=None, optimization_energy_end=None))
                 records[-1].update(budget_mode="matched_outputs", budget_seconds=None, budget_overrun_seconds=0.0)
                 raw[f"{solver}_outputs{outputs}"] = [{"bits":"".join(map(str,s)), "count":c} for s,c in sorted(counts.items())]
-        transfer = (getattr(args, "transfer_payload", None) or {}).get("entries", {}).get(
-            transfer_key(config["depth"], active_sites))
+        transfer = _lookup_transfer_entry(
+            getattr(args, "transfer_payload", None),
+            depth=config["depth"], active_sites=active_sites,
+            mixer_type=mixer_type, pruning=config["pruning"],
+        )
         if transfer is not None:
             # Parameter transfer (Brandao et al. 2018; Galda et al. 2021): no
             # per-instance training; angles fitted on training graphs only.
@@ -392,11 +406,27 @@ def _ablation_run_case(data: Any, scorer: Any, config: dict, args: Any, artifact
             metrics.update(queries_to_solution(counts, energies, truth.energy, fixed_units=0.0,
                 units_per_sample=1.0, configuration_count=truth.configuration_count))
             metrics.update(_exact_ground_metrics(sampler, parameters, truth))
+            transfer_resources = estimate_qaoa_resources(
+                quantum_instance, p=config["depth"],
+                eval_shots=None, max_evals=None,
+                output_shots=outputs, restarts=None,
+            )
             records.append(dict(config, solver="qaoa_transfer", method_role="proposed_quantum_method_transfer",
                 qaoa_objective=args.transfer_payload.get("objective"),
                 qaoa_restarts=args.transfer_payload.get("restarts"), eval_shots=None,
                 **metrics, num_bits=quantum_instance.num_qubits,
                 configuration_count=truth.configuration_count,
+                qaoa_parameter_count=transfer_resources.parameter_count,
+                qaoa_rz_gates=transfer_resources.rz_gates_total,
+                qaoa_zz_gates=transfer_resources.zz_gates_total,
+                qaoa_xy_gates=transfer_resources.xy_gates_total,
+                qaoa_two_qubit_gates=transfer_resources.two_qubit_gates_total,
+                qaoa_variational_two_qubit_gates=transfer_resources.variational_two_qubit_gates_total,
+                qaoa_state_preparation_two_qubit_gates=transfer_resources.state_preparation_two_qubit_gates,
+                qaoa_full_circuit_two_qubit_gates=transfer_resources.full_circuit_two_qubit_gates,
+                qaoa_gate_accounting_scope=transfer_resources.accounting_scope,
+                qaoa_max_measurement_shots=transfer_resources.max_measurement_shots,
+                qaoa_total_measurement_shots=outputs,
                 solver_seconds=time.perf_counter()-sample_start,
                 optimization_seconds=0.0, sampling_seconds=time.perf_counter()-sample_start,
                 optimization_reused=None, build_seconds=built-begin, oracle_seconds=oracle_seconds,
@@ -423,7 +453,7 @@ def _ablation_run_case(data: Any, scorer: Any, config: dict, args: Any, artifact
                 budget=donor_row["solver_seconds"]
                 for method in ("sa", "uniform", "greedy"):
                     counts, elapsed, queries = _time_budget_counts(sampler, method, budget,
-                        sample_seed+10001, args.sa_passes, args.greedy_passes)
+                        sample_seed+10001, args.sa_passes, args.greedy_passes, ground_state=truth)
                     metrics = _ablation_summarize(counts, energies, truth.energy, args.energy_window)
                     metrics.update(queries_to_solution(counts, energies, truth.energy,
                         fixed_units=0.0, units_per_sample=max(1.0, float(queries)/float(sum(counts.values()))),
@@ -431,9 +461,16 @@ def _ablation_run_case(data: Any, scorer: Any, config: dict, args: Any, artifact
                     row = dict(donor_row)
                     row.update(metrics, solver=method+"_time", method_role="classical_baseline",
                         reference_outputs=outputs, solver_seconds=elapsed,
-                        qaoa_parameter_count=None,qaoa_rz_gates=None,qaoa_zz_gates=None,
-                        qaoa_xy_gates=None,qaoa_two_qubit_gates=None,
-                        qaoa_max_measurement_shots=None,qaoa_total_measurement_shots=None,
+                        qaoa_objective=None, qaoa_restarts=None, eval_shots=None,
+                        qaoa_parameter_count=None, qaoa_rz_gates=None, qaoa_zz_gates=None,
+                        qaoa_xy_gates=None, qaoa_two_qubit_gates=None,
+                        qaoa_variational_two_qubit_gates=None,
+                        qaoa_state_preparation_two_qubit_gates=None,
+                        qaoa_full_circuit_two_qubit_gates=None,
+                        qaoa_gate_accounting_scope=None,
+                        qaoa_max_measurement_shots=None, qaoa_total_measurement_shots=None,
+                        exact_ground_probability=None, log10_ground_amplification_exact=None,
+                        optimization_seconds=None, sampling_seconds=None, optimization_reused=None,
                         single_state_energy_queries=queries, optimizer_success=None,
                         optimizer_evaluations=None, termination_reason=None,
                         optimization_energy_start=None, optimization_energy_end=None,
@@ -447,9 +484,12 @@ def _ablation_run_case(data: Any, scorer: Any, config: dict, args: Any, artifact
         "proposed_method":{
             "name":"xy_qaoa",
             "role":"proposed_quantum_method",
+            "mixer_type": mixer_type,
+            "permute_variables": permute_variables,
             "simulation_scope":"exact feasible-subspace classical simulation with finite-shot objectives",
         },
-        "classical_baselines":["simulated_annealing","greedy","uniform_feasible_sampling"],
+        "classical_baselines":["simulated_annealing","greedy","uniform_feasible_sampling"] + (["parallel_tempering"] if getattr(args, "include_pt", False) else []),
+        "hardness": hardness,
         "oracle":{
             "name":"exact_feasible_enumeration",
             "role":"retrospective_ground_truth_only",
@@ -667,6 +707,12 @@ def _ablation_main(argv: Optional[Sequence[str]] = None) -> int:
         help="Finite measurement shots per objective evaluation inside optimize_robust (never the "
              "exact analytic expectation) -- the NISQ-realistic finite-shot CVaR/mean estimate.")
     parser.add_argument("--parameter-scale", choices=("max_coefficient","feasible_iqr"), default="max_coefficient")
+    parser.add_argument("--mixer-type", choices=VALID_MIXER_TYPES, default="complete",
+        help="XY mixer ansatz: complete (permutation-invariant exact), strang, ring, or trotter_ordered.")
+    parser.add_argument("--permute-variables", action="store_true",
+        help="Randomly permute intra-site variable indices per case as an invariance control.")
+    parser.add_argument("--include-pt", action="store_true",
+        help="Include replica-exchange Parallel Tempering ('pt') matched-output baseline rows.")
     parser.add_argument("--transfer-parameters", type=Path, default=None,
                         help="qaoa_transfer_parameters_v1 JSON fitted on TRAINING graphs; adds untrained "
                              "'qaoa_transfer' rows sampled at the transferred angles.")
@@ -843,7 +889,8 @@ def _ablation_main(argv: Optional[Sequence[str]] = None) -> int:
 
 
 def _time_budget_counts(sampler: Any, method: str, seconds: float, seed: int,
-                        sa_passes: int, greedy_passes: int) -> tuple[dict, float, int]:
+                        sa_passes: int, greedy_passes: int,
+                        ground_state: Any = None) -> tuple[dict, float, int]:
     """Independent restarts to a soft wall deadline, checked between complete reads.
 
     Includes solver call/setup overhead. A further read starts only if, at the
@@ -857,6 +904,7 @@ def _time_budget_counts(sampler: Any, method: str, seconds: float, seed: int,
         raise ValueError("Time budget must be positive and finite")
     if method not in ("sa", "uniform", "greedy"):
         raise ValueError("Unknown baseline")
+    truth = ground_state or sampler.enumerate_ground_states()
     start = time.perf_counter()
     counts: Counter = Counter()
     queries, restart = 0, 0
@@ -865,7 +913,7 @@ def _time_budget_counts(sampler: Any, method: str, seconds: float, seed: int,
         read_start = time.perf_counter()
         if method == "sa":
             result = sampler.simulated_annealing(num_reads=1, site_passes=sa_passes,
-                                                 seed=seed+restart)
+                                                 seed=seed+restart, ground_state=truth)
             current = result.counts
             used = 1 + sa_passes*len(sampler.site_to_variables)
         else:

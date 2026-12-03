@@ -13,10 +13,15 @@ threshold, ``run_real_complex_pilot.identity_detail`` returns a record).
 """
 from __future__ import annotations
 
-import parasail
+from difflib import SequenceMatcher
+try:
+    import parasail
+except ModuleNotFoundError:  # pragma: no cover - optional on non-Linux hosts
+    parasail = None  # type: ignore[assignment]
 
 GAP_OPEN = 10
 GAP_EXTEND = 1
+SUBDOMAIN_CONTAINMENT_THRESHOLD = 0.50
 
 
 def length_coverage(a: str, b: str) -> float:
@@ -26,6 +31,8 @@ def length_coverage(a: str, b: str) -> float:
 
 def nw_identity(a: str, b: str, *, saturation_message: str = "alignment score saturation") -> float:
     """Symmetric global identity over alignment length; raise on score saturation."""
+    if parasail is None:
+        raise ModuleNotFoundError("parasail is required for nw_identity")
     values = []
     for left, right in ((a, b), (b, a)):
         result = parasail.nw_stats_striped_32(left, right, GAP_OPEN, GAP_EXTEND, parasail.blosum62)
@@ -33,6 +40,37 @@ def nw_identity(a: str, b: str, *, saturation_message: str = "alignment score sa
             raise ValueError(saturation_message)
         values.append(result.matches / result.length)
     return max(values)
+
+
+def subdomain_containment_identity(
+    a: str, b: str, *, min_short_len: int = 30, kmer: int = 6
+) -> float:
+    """Local identity normalized by the shorter sequence length (H4 fix).
+
+    Catches truncated domain vs full-length multi-domain antigen pairs (e.g. RBD
+    vs full Spike ectodomain) where ``length_coverage < 0.70`` forces global
+    identity to zero. Uses a fast k-mer prefilter before Smith-Waterman.
+    """
+    sa, sb = str(a or ""), str(b or "")
+    if not sa or not sb:
+        return 0.0
+    short, long_s = (sa, sb) if len(sa) <= len(sb) else (sb, sa)
+    if len(short) < min_short_len:
+        return 0.0
+    if kmer > 0 and len(short) >= kmer:
+        km_s = {short[i : i + kmer] for i in range(len(short) - kmer + 1)}
+        km_l = {long_s[i : i + kmer] for i in range(len(long_s) - kmer + 1)}
+        if not (km_s & km_l):
+            return 0.0
+    if parasail is not None:
+        res1 = parasail.sw_stats_striped_32(short, long_s, GAP_OPEN, GAP_EXTEND, parasail.blosum62)
+        res2 = parasail.sw_stats_striped_32(long_s, short, GAP_OPEN, GAP_EXTEND, parasail.blosum62)
+        if res1.saturated or res2.saturated:
+            raise ValueError("local alignment score saturation")
+        return max(res1.matches, res2.matches) / float(len(short))
+    sm = SequenceMatcher(None, short, long_s, autojunk=False)
+    matched = sum(block.size for block in sm.get_matching_blocks())
+    return matched / float(len(short))
 
 
 # Subsets whose group-0 partner is an annotated nanobody chain

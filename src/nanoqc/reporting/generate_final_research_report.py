@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
@@ -320,7 +321,16 @@ def section_cost(ctx: ReportContext) -> List[str]:
         rows = _load_recovery_rows(directory)
         if not rows:
             continue
-        shots: List[float] = [float(r["total_opt_shots"]) for r in rows if r.get("total_opt_shots") not in (None, "", "None")]
+        shots: List[float] = []
+        for r in rows:
+            raw = r.get("total_opt_shots")
+            if raw not in (None, "", "None"):
+                try:
+                    val = float(raw)
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(val):
+                    shots.append(val)
         if shots:
             lines.append(f"- {label}: mean `total_opt_shots` per method x seed row: {_fmt(sum(shots)/len(shots))} "
                           f"(n={len(shots)}).")

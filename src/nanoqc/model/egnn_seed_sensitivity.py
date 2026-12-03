@@ -30,7 +30,7 @@ import numpy as np
 import torch
 
 from nanoqc.common.repo_io import sha256_file as sha256
-from nanoqc.data.safe_graph_load import load_graph
+from nanoqc.data.safe_graph_load import load_checkpoint_safe, load_graph
 from nanoqc.model import train_egnn_pruning as training
 from nanoqc.model.model_egnn_pruning import load_interface_scorer, select_ablation_active
 
@@ -41,7 +41,7 @@ def jaccard(left: Sequence[int], right: Sequence[int]) -> float:
 
 
 def best_validation_auc(checkpoint: Path) -> float:
-    payload = torch.load(checkpoint, map_location="cpu", weights_only=False)
+    payload = load_checkpoint_safe(checkpoint, map_location="cpu")
     value = float((payload.get("early_stopping") or {}).get("best_auc", float("nan")))
     if not math.isfinite(value):
         raise ValueError(f"{checkpoint}: no finite best validation ROC-AUC")

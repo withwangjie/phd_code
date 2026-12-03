@@ -168,7 +168,7 @@ class StageContractsMixin:
                 recovery_manifest=freeze/"prepared"/pdb/"recovery_manifest.json"
                 if not recovery_manifest.is_file():
                     # prepare-only layout may store prepared targets one level above freeze.
-                    recovery_manifest=self.run_dir/"validation_queue"/"freeze"/"prepared"/pdb/"recovery_manifest.json"
+                    recovery_manifest=self.run_dir/"validation_queue"/"prepared"/pdb/"recovery_manifest.json"
                 ok,detail=require([recovery_manifest])
                 if not ok:
                     return False,f"Frozen target {pdb} lacks recovery_manifest.json: {detail}"
@@ -503,7 +503,9 @@ class StageContractsMixin:
             for path in [p for p in paths if p.name=="run_summary.json"]:
                 summary,error=read_json(path)
                 if error:return False,error
-                if summary.get("closed") is False or summary.get("failures"):
+                if (summary.get("closed") is False
+                        or (path.parent.name=="structural_baselines" and not summary.get("closed"))
+                        or summary.get("failures")):
                     return False,f"External validation summary not closed/clean: {path}"
                 if "failures_total" in summary and int(summary.get("failures_total",0) or 0)!=0:
                     return False,f"External validation summary reports failed cases: {path}"
@@ -515,13 +517,19 @@ class StageContractsMixin:
                             f"summary={summary.get('cases_completed_total')}")
             return True,"external validation raw/aggregate/statistical artifacts verified"
         if stage=="statistics":
-            root=self.run_dir/"qc_benchmark"
+            stats_root=self.run_dir/"statistics"
+            legacy_root=self.run_dir/"qc_benchmark"
             cfg=self.config.get("statistics",{}) or {}
             modes=cfg.get("budget_modes",["outputs","time"])
-            paths=[
-                root/f"statistics_{mode}.{suffix}"
-                for mode in modes for suffix in ("json","md")
-            ]
+            mode_roots={}
+            paths=[]
+            for mode in modes:
+                candidate_root=(stats_root if (stats_root/f"statistics_{mode}.json").is_file()
+                                else (legacy_root if (legacy_root/f"statistics_{mode}.json").is_file()
+                                      else stats_root))
+                mode_roots[mode]=candidate_root
+                for suffix in ("json","md"):
+                    paths.append(candidate_root/f"statistics_{mode}.{suffix}")
             paths += [
                 self.run_dir/"statistics"/"quantum_scaling_statistics.json",
                 self.run_dir/"statistics"/"quantum_scaling_statistics.md",
@@ -531,7 +539,7 @@ class StageContractsMixin:
             ok,detail=require(paths)
             if not ok:return ok,detail
             for mode in modes:
-                paired,error=read_json(root/f"statistics_{mode}.json")
+                paired,error=read_json(mode_roots[mode]/f"statistics_{mode}.json")
                 if error:return False,error
                 exclusions=paired.get("exclusions") or {}
                 denominator_failures=paired_denominator_failures(exclusions,mode)

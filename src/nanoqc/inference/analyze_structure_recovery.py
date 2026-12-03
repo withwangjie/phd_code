@@ -87,11 +87,14 @@ def grouped_primary(
         value=row.get(endpoint)
         if method not in ("qaoa",baseline) or not target or seed_value=="" or value in (None,"","None"):
             continue
+        parsed=float(value)
+        if not math.isfinite(parsed):
+            continue
         key=(target,seed_value,method)
         if key in values:
             duplicate_keys.append(key)
         else:
-            values[key]=float(value)
+            values[key]=parsed
     if duplicate_keys:
         raise ValueError(f"Duplicate structural primary rows: {duplicate_keys[:10]}")
 
@@ -183,16 +186,21 @@ def rq5_energy_structure(
         seed_value=str(row.get("seed",""))
         method=str(row.get("method",""))
         energy=row.get("discrete_energy_kcal")
-        rmsd=row.get("sidechain_rmsd_after_relaxation") or row.get("final_rmsd")
+        rmsd=row.get("sidechain_rmsd_after_relaxation")
+        if rmsd in (None,"","None"):
+            rmsd=row.get("final_rmsd")
         if (
             target and seed_value!="" and method in ("qaoa",baseline)
             and energy not in (None,"","None") and rmsd not in (None,"","None")
         ):
+            e_val=float(energy); r_val=float(rmsd)
+            if not (math.isfinite(e_val) and math.isfinite(r_val)):
+                continue
             key=(target,seed_value,method)
             if key in values:
                 duplicates.append(key)
             else:
-                values[key]=(float(energy),float(rmsd))
+                values[key]=(e_val,r_val)
     if duplicates:
         raise ValueError(f"Duplicate RQ5 rows: {duplicates[:10]}")
 

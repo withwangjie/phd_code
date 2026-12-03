@@ -17,6 +17,9 @@ jobs:
       - name: Shell syntax
         run: |
           bash -n scripts/run_full_experiment.sh
+          bash -n scripts/run_supplement_a64.sh
+          bash -n scripts/check_external_validation.sh
+          bash -n scripts/run_natcomm_plan_b.sh
           bash -n scripts/formal_preflight.sh
           bash -n scripts/deploy_launch.sh
           bash -n scripts/prepare_external_vhh.sh

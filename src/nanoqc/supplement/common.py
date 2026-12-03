@@ -69,10 +69,11 @@ def sampler_from_case(case: dict) -> XYMixerQAOASampler:
     sites = {int(k) if str(k).lstrip("-").isdigit() else k: list(v)
              for k, v in instance["site_to_variables"].items()}
     depth = int((case.get("config") or {}).get("depth", 2))
+    mixer_type = str((case.get("config") or {}).get("mixer_type") or "complete")
     return XYMixerQAOASampler(
         np.asarray(instance["physical_self"], dtype=float),
         np.asarray(instance["physical_pair"], dtype=float),
-        sites, p=depth, simulation_mode="subspace")
+        sites, p=depth, simulation_mode="subspace", mixer_type=mixer_type)
 
 
 def primary_angles(case: dict) -> np.ndarray:

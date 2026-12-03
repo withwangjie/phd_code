@@ -41,6 +41,7 @@ from torch.utils.data.distributed import DistributedSampler
 
 from nanoqc.model.model_egnn_pruning import EGNNInterfaceScorer
 from nanoqc.common.repo_io import sha256_file as _file_sha256
+from nanoqc.data.safe_graph_load import load_checkpoint_safe, load_graph
 from nanoqc.data.sequence_identity import partner_orientations
 
 # Names from the split-out modules that this module or its callers use.
@@ -248,8 +249,7 @@ def run_split_identity(
         "family_structure_assignment_sha256": _family_structure_assignment_digest(
             [*train_paths, *validation_paths]
         ),
-        "graph_protocol": graph_protocol(
-            torch.load(train_paths[0], map_location="cpu", weights_only=False)),
+        "graph_protocol": graph_protocol(load_graph(train_paths[0])),
     }
 
 
@@ -337,7 +337,7 @@ def restore_training_state(
 
     if not checkpoint_path.is_file():
         raise FileNotFoundError(f"Resume checkpoint not found: {checkpoint_path}")
-    payload = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+    payload = load_checkpoint_safe(checkpoint_path, map_location="cpu")
     if dict(payload.get("model_config", {})) != dict(model_config):
         raise RuntimeError(
             "Resume checkpoint model_config does not match current arguments: "
@@ -367,9 +367,7 @@ def restore_training_state(
             f"Resume checkpoint homology protocol mismatch: saved={saved_homology}, "
             f"current={current_homology}"
         )
-    current_protocol = graph_protocol(
-        torch.load(train_paths[0], map_location="cpu", weights_only=False)
-    )
+    current_protocol = graph_protocol(load_graph(train_paths[0]))
     if payload.get("graph_protocol") != current_protocol:
         raise RuntimeError(
             f"Resume checkpoint graph protocol mismatch: saved={payload.get('graph_protocol')}, "
@@ -640,9 +638,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
     torch.set_num_threads(args.threads)
     if device.type == "cuda":
-        torch.backends.cuda.matmul.allow_tf32 = True
-        torch.backends.cudnn.allow_tf32 = True
-        torch.set_float32_matmul_precision("high")
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.backends.cudnn.allow_tf32 = False
+        torch.backends.cudnn.deterministic = True
+        torch.backends.cudnn.benchmark = False
+        torch.set_float32_matmul_precision("highest")
     seed_everything(SEED + rank)
     train_paths, validation_paths = split_paths(paths, SEED)
     if is_main_process:

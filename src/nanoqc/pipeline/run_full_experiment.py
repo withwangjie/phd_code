@@ -75,19 +75,20 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 try:
     import yaml  # PyYAML
-except ImportError as exc:  # pragma: no cover - reported, not silently swallowed
-    raise SystemExit(
-        "PyYAML is required (`pip install pyyaml`) to parse full_experiment_config.yaml. "
-        f"Import failed: {exc}"
-    )
+except ImportError as exc:  # pragma: no cover - deferred until config I/O
+    yaml = None  # type: ignore[assignment]
+    _YAML_IMPORT_ERROR = exc
+else:
+    _YAML_IMPORT_ERROR = None
 
 try:
     from filelock import FileLock, Timeout as FileLockTimeout
-except ImportError as exc:  # pragma: no cover
-    raise SystemExit(
-        "The `filelock` package is required (listed in requirements.txt). "
-        f"Import failed: {exc}"
-    )
+except ImportError as exc:  # pragma: no cover - deferred until main()
+    FileLock = None  # type: ignore[assignment,misc]
+    FileLockTimeout = TimeoutError  # type: ignore[assignment,misc]
+    _FILELOCK_IMPORT_ERROR = exc
+else:
+    _FILELOCK_IMPORT_ERROR = None
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 # Allow `python src/nanoqc/pipeline/run_full_experiment.py` as well as
@@ -306,7 +307,7 @@ class Orchestrator(
                 *sorted(self.run_dir.glob("dev_queue_solvent_*")),
             ],
             "external_validation":[self.run_dir/"external_validation"],
-            "statistics":[self.run_dir/"statistics",self.run_dir/"qc_benchmark"],
+            "statistics":[self.run_dir/"statistics"],
             "final_report":[self.run_dir/(self.config.get("final_report",{}) or {}).get(
                 "filename","FINAL_RESEARCH_REPORT.md")],
         }
@@ -678,6 +679,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--smoke-only", action="store_true",
                          help="Run only env_check + smoke_check, then stop (for a fast preflight pass).")
     args = parser.parse_args(list(argv) if argv is not None else None)
+    if yaml is None:
+        raise SystemExit(
+            "PyYAML is required (`pip install pyyaml`) to parse full_experiment_config.yaml. "
+            f"Import failed: {_YAML_IMPORT_ERROR}"
+        )
+    if FileLock is None:
+        raise SystemExit(
+            "The `filelock` package is required (listed in requirements.txt). "
+            f"Import failed: {_FILELOCK_IMPORT_ERROR}"
+        )
     if args.smoke_only and args.resume:
         parser.error("--smoke-only creates a separate disposable preflight run and cannot be combined with --resume")
     if args.resume and args.run_dir is not None:
