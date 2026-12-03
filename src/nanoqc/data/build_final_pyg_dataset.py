@@ -126,23 +126,30 @@ def _global_identity_cached(a: str, b: str) -> float:
 
 
 def global_identity(a: str, b: str, *, min_length_coverage: float = 0.0) -> float:
-    """Global identity with an explicit pre-alignment length-coverage gate and H4 subdomain containment."""
+    """Global identity with an explicit pre-alignment length-coverage gate."""
     a,b=str(a or ''),str(b or '')
     if not a or not b:
         return 0.0
     coverage=length_coverage(a,b)
     if coverage < min_length_coverage:
-        containment = subdomain_containment_identity(a, b)
-        return containment if containment >= SUBDOMAIN_CONTAINMENT_THRESHOLD else 0.0
+        return 0.0
     return _global_identity_cached(*sorted((a,b)))
 
 
 def side_identity(left, right, *, min_length_coverage: float = 0.0) -> float:
-    return max(
-        (global_identity(a,b,min_length_coverage=min_length_coverage)
-         for a in left for b in right if a and b),
-        default=0.0,
-    )
+    best = 0.0
+    for a in left:
+        for b in right:
+            if not a or not b:
+                continue
+            score = global_identity(a, b, min_length_coverage=min_length_coverage)
+            if score == 0.0 and min_length_coverage > 0.0 and length_coverage(a, b) < min_length_coverage:
+                containment = subdomain_containment_identity(a, b)
+                if containment >= SUBDOMAIN_CONTAINMENT_THRESHOLD:
+                    score = containment
+            if score > best:
+                best = score
+    return best
 
 def audit_reasons(row):
     reasons=[]

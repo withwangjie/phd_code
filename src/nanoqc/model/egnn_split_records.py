@@ -22,15 +22,14 @@ from nanoqc.data.sequence_identity import (
 
 
 def _sequence_identity(a: str, b: str, *, min_length_coverage: float = 0.0) -> float:
-    """Symmetric global identity over alignment length with an explicit length gate and H4 containment."""
+    """Symmetric global identity over alignment length with an explicit length gate."""
 
     a, b = str(a or ""), str(b or "")
     if not a or not b:
         return 0.0
     coverage = length_coverage(a, b)
     if coverage < min_length_coverage:
-        containment = subdomain_containment_identity(a, b)
-        return containment if containment >= SUBDOMAIN_CONTAINMENT_THRESHOLD else 0.0
+        return 0.0
     if a == b:
         return 1.0
     return nw_identity(a, b, saturation_message="alignment score saturation while building the split")
@@ -42,15 +41,21 @@ def _side_identity(
     *,
     min_length_coverage: float = 0.0,
 ) -> float:
-    """Maximum global identity across two partner-side sequence sets."""
+    """Maximum global identity (plus H4 subdomain containment) across two partner-side sequence sets."""
 
-    return max(
-        (
-            _sequence_identity(a, b, min_length_coverage=min_length_coverage)
-            for a in left for b in right if a and b
-        ),
-        default=0.0,
-    )
+    best = 0.0
+    for a in left:
+        for b in right:
+            if not a or not b:
+                continue
+            score = _sequence_identity(a, b, min_length_coverage=min_length_coverage)
+            if score == 0.0 and min_length_coverage > 0.0 and length_coverage(a, b) < min_length_coverage:
+                containment = subdomain_containment_identity(a, b)
+                if containment >= SUBDOMAIN_CONTAINMENT_THRESHOLD:
+                    score = containment
+            if score > best:
+                best = score
+    return best
 
 
 def _split_records(paths: Sequence[Path]) -> List[Tuple]:

@@ -28,24 +28,22 @@ def canonicalize_qaoa_angles(
 ) -> Tuple[np.ndarray, np.ndarray]:
     """Canonicalize exact QAOA circuit symmetries before angle averaging.
 
-    1. Wrap each ``beta_l`` modulo ``pi`` into ``(-pi/2, pi/2]`` (for one-hot
-       XY mixers, shifting ``beta_l -> beta_l + pi`` flips only an irrelevant
-       global sign per register).
+    1. Wrap each ``beta_l`` modulo ``pi`` into ``[0, pi)`` (for one-hot XY
+       mixers, shifting ``beta_l -> beta_l + pi`` flips only an irrelevant global
+       sign per register).
     2. Canonicalize time-reversal symmetry ``(gamma, beta) <-> (-gamma, -beta)``
        by enforcing the first nonzero ``gamma_l`` to be nonnegative.
     """
     g = np.asarray(gammas, dtype=np.float64).copy()
     b = np.asarray(betas, dtype=np.float64).copy()
-    # Wrap beta into (-pi/2, pi/2]
-    b = ((b + 0.5 * math.pi) % math.pi) - 0.5 * math.pi
-    b = np.where(np.isclose(b, -0.5 * math.pi, atol=1e-12), 0.5 * math.pi, b)
+    b = np.mod(b, math.pi)
+    b = np.where(np.isclose(b, math.pi, atol=1e-12), 0.0, b)
     for val in g:
         if abs(float(val)) > 1e-12:
             if val < 0.0:
                 g = -g
-                b = -b
-                b = ((b + 0.5 * math.pi) % math.pi) - 0.5 * math.pi
-                b = np.where(np.isclose(b, -0.5 * math.pi, atol=1e-12), 0.5 * math.pi, b)
+                b = np.mod(-b, math.pi)
+                b = np.where(np.isclose(b, math.pi, atol=1e-12), 0.0, b)
             break
     return g, b
 

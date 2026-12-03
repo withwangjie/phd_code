@@ -507,11 +507,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("w", encoding="utf-8") as handle:
-        handle.write(f"query\ttarget\t{SCORE_FIELD}\tmaxtmscore\traw_mintmscore\n")
+        handle.write(f"query\ttarget\t{SCORE_FIELD}\n")
         for (query, target), score in sorted(best.items()):
-            raw_min = best_min.get((query, target), 0.0)
-            max_tm = best_max.get((query, target), score)
-            handle.write(f"{query}\t{target}\t{score:.4f}\t{max_tm:.4f}\t{raw_min:.4f}\n")
+            handle.write(f"{query}\t{target}\t{score:.4f}\n")
     version = binding["foldseek_version"]
     manifest = dict(
         schema="foldseek_pairs_v1", pair_table=str(args.out.resolve()), pair_table_sha256=sha256(args.out),

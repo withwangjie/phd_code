@@ -904,7 +904,11 @@ def _time_budget_counts(sampler: Any, method: str, seconds: float, seed: int,
         raise ValueError("Time budget must be positive and finite")
     if method not in ("sa", "uniform", "greedy"):
         raise ValueError("Unknown baseline")
-    truth = ground_state or sampler.enumerate_ground_states()
+    truth = (
+        ground_state
+        if ground_state is not None
+        else (sampler.enumerate_ground_states() if hasattr(sampler, "enumerate_ground_states") else None)
+    )
     start = time.perf_counter()
     counts: Counter = Counter()
     queries, restart = 0, 0
@@ -912,8 +916,10 @@ def _time_budget_counts(sampler: Any, method: str, seconds: float, seed: int,
     while not counts or time.perf_counter()-start+max(recent) <= seconds:
         read_start = time.perf_counter()
         if method == "sa":
-            result = sampler.simulated_annealing(num_reads=1, site_passes=sa_passes,
-                                                 seed=seed+restart, ground_state=truth)
+            sa_kwargs: Dict[str, Any] = dict(num_reads=1, site_passes=sa_passes, seed=seed+restart)
+            if truth is not None:
+                sa_kwargs["ground_state"] = truth
+            result = sampler.simulated_annealing(**sa_kwargs)
             current = result.counts
             used = 1 + sa_passes*len(sampler.site_to_variables)
         else:
