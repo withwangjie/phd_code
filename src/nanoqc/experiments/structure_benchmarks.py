@@ -45,6 +45,16 @@ def _qualified_perturbation(generator, seed: int, mode: str, minimum: float,
             positions, angles = generator.perturb_chi1(draw_seed, minimum, maximum)
         quality = generated_input_geometry_audit(
             generator.topology, positions, heavy_floor_angstrom=heavy_floor_angstrom)
+        if quality["accepted"] and hasattr(generator, "rehydrogenated_geometry"):
+            rehyd_topology, rehyd_positions = generator.rehydrogenated_geometry(
+                positions, seed=seed)
+            rehyd_quality = generated_input_geometry_audit(
+                rehyd_topology, rehyd_positions, heavy_floor_angstrom=heavy_floor_angstrom)
+            quality = dict(
+                quality,
+                after_rehydrogenation=rehyd_quality,
+                accepted=bool(quality["accepted"] and rehyd_quality["accepted"]),
+            )
         attempts.append(dict(attempt=index, draw_seed=draw_seed, angles=angles, quality=quality))
         if quality["accepted"]:
             return positions, angles, attempts

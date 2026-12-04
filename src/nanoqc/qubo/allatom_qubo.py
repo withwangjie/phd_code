@@ -1502,6 +1502,29 @@ class AllAtomInterfaceQUBOBuilder:
                 for atom in residue: atom.occ=1.
         structure.make_mmcif_document().write_file(str(destination))
 
+    def rehydrogenated_geometry(self, positions: np.ndarray, *, seed: int) -> tuple[Any, np.ndarray]:
+        """Apply the exact strip-hydrogens + Modeller.addHydrogens round-trip used on load."""
+        import random
+        modeller = self.app.Modeller(
+            self.topology, np.asarray(positions, dtype=float) * self.unit.nanometer
+        )
+        modeller.delete([
+            a for a in modeller.topology.atoms()
+            if a.element is not None and a.element.symbol.upper() == "H"
+        ])
+        state = random.getstate()
+        try:
+            random.seed(seed)
+            modeller.addHydrogens(
+                self.forcefield,
+                platform=self.mm.Platform.getPlatformByName("Reference"),
+            )
+        finally:
+            random.setstate(state)
+        return modeller.topology, np.asarray(
+            modeller.positions.value_in_unit(self.unit.nanometer), dtype=float
+        )
+
     def reconstruct(self, bits: Sequence[int], destination: Path, *,
                     minimize_iterations: int = 200) -> dict[str, Any]:
         """Write a full-atom CIF before/after identically constrained local relaxation."""

@@ -93,3 +93,39 @@ def test_configured_heavy_floor_is_the_floor_applied_and_recorded():
     assert attempts[0]["quality"]["accepted"]
     with pytest.raises(ValueError, match="floor"):
         generated_input_geometry_audit(topology, np.zeros((2, 3)), heavy_floor_angstrom=1.5)
+
+
+def test_generated_input_rejects_post_rehydrogenation_clash(monkeypatch):
+    """Perturbations must still pass geometry audit after C2 hydrogen strip + addHydrogens."""
+    rehyd_seeds = []
+    attempt_calls = []
+
+    class Generator:
+        topology = object()
+
+        def perturb_sidechain_chis(self, seed, minimum, maximum):
+            idx = len(attempt_calls)
+            attempt_calls.append(seed)
+            return np.array([[float(idx), 0.0, 0.0]]), {"attempt": idx}
+
+        def rehydrogenated_geometry(self, positions, *, seed):
+            rehyd_seeds.append(seed)
+            idx = int(positions[0, 0])
+            tag = "rehyd_bad" if idx == 0 else "rehyd_ok"
+            return tag, positions
+
+    def fake_audit(topology, positions, **_kwargs):
+        if topology == "rehyd_bad":
+            return {"accepted": False, "all_atom": {"geometry_passed": False}}
+        return {"accepted": True}
+
+    monkeypatch.setattr(structure_benchmarks, "generated_input_geometry_audit", fake_audit)
+    positions, _, attempts = structure_benchmarks._qualified_perturbation(
+        Generator(), 42, "multi_chi", 40, 120, 4, heavy_floor_angstrom=1.0)
+    assert int(positions[0, 0]) == 1
+    assert len(attempts) == 2
+    assert attempts[0]["quality"]["accepted"] is False
+    assert "after_rehydrogenation" in attempts[0]["quality"]
+    assert attempts[1]["quality"]["accepted"] is True
+    assert attempts[1]["quality"]["after_rehydrogenation"]["accepted"] is True
+    assert rehyd_seeds == [42, 42]
