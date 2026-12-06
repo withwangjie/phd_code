@@ -192,7 +192,7 @@ def _relax_active_only_cif(
         active_residues,
         seed=seed,
         candidate_relax_iterations=0,
-        chi1_angles=[0.0],
+        build_candidates=False,
         solvent_model=solvent_model,
         force_field=force_field,
     )
@@ -439,7 +439,9 @@ def main() -> int:
     if args.workers > 1 and len(tasks) > 1:
         for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
             os.environ[var] = "1"
-        os.environ.setdefault("QP_OPENMM_PLATFORM", "Reference")
+        os.environ["QP_OPENMM_PLATFORM"] = "CPU"
+        os.environ["OPENMM_CPU_THREADS"] = "1"
+        os.environ.pop("QP_OPENMM_DEVICE", None)
         with concurrent.futures.ProcessPoolExecutor(
                 max_workers=min(args.workers, len(tasks)), mp_context=mp.get_context("spawn")) as pool:
             for k, (local_rows, local_failures) in enumerate(pool.map(_external_case_worker, tasks), 1):

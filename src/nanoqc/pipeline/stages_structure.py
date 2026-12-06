@@ -450,6 +450,7 @@ class StructureStagesMixin:
                     "--sample-seeds",*[str(v) for v in sample_seeds],
                     "--robust-qaoa","--qaoa-restarts",str(qprimary.get("restarts",4)),
                     "--qaoa-depth",str(qprimary.get("depth",2)),
+                    "--mixer-type",str(qprimary.get("mixer_type","complete")),
                     "--qaoa-objective",str(qprimary.get("objective","cvar")),
                     "--cvar-alpha",str(qprimary.get("cvar_alpha",0.1)),
                     "--parameter-scale",str(qprimary.get("parameter_scale","max_coefficient")),

@@ -72,6 +72,7 @@ def job_argv(config: dict, manifest: Path, destination: Path, pdb: str, seeds: l
             "--sample-seeds", *[str(s) for s in sample],
             "--outputs", str(q.get("output_shots", 1000)), "--max-evals", str(q.get("max_evals", 90)),
             "--qaoa-depth", str(q.get("depth", 2)),
+            "--mixer-type", str(q.get("mixer_type", "complete")),
             "--relax-iterations", str(cfg.get("relax_iterations", 200)),
             "--loop-relax-iterations", str(cfg.get("loop_relax_iterations", 0))]
     if q.get("eval_shots"):

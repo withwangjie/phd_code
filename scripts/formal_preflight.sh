@@ -65,7 +65,7 @@ elif [ -f "$REPO_ROOT/.venv/Scripts/activate" ] && [ -f "$REPO_ROOT/.venv/Script
     # shellcheck disable=SC1091
     source "$REPO_ROOT/.venv/Scripts/activate"
 else
-    activate_venv "/data/quantum-protein/.venv" "default shared environment"
+    activate_venv "/data/phd_code/.venv" "default shared environment"
 fi
 
 log "Python: $(command -v python)"

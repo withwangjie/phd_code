@@ -796,6 +796,7 @@ class AllAtomInterfaceQUBOBuilder:
                  # real N-CA-CB-CG dihedral degrees -- never a coarse InterfaceQUBOBuilder solve
                  site_scores: Optional[Sequence[float]] = None, seed: int = 42,
                  candidate_relax_iterations: int = 0,
+                 build_candidates: bool = True,  # False prepares constrained relaxation only.
                  rotamer_mode: str = "legacy",
                  rotamer_library_path: Optional[Path] = None,
                  rotamer_probability_floor: float = 1e-4,
@@ -826,7 +827,7 @@ class AllAtomInterfaceQUBOBuilder:
             raise ValueError("The CHARMM36 sensitivity arm is defined in vacuum only")
         # Only the vacuum model is exactly pair-decomposable; see build().
         self.pair_decomposition_exact=self.solvent_model=="vacuum"
-        if chi1_angles is not None:
+        if build_candidates and chi1_angles is not None:
             chi1_angles=tuple(float(a) for a in chi1_angles)
             if not 2 <= len(chi1_angles) <= 6 or not np.isfinite(chi1_angles).all():
                 raise ValueError("Legacy chi1_angles override requires 2--6 finite angles")
@@ -842,9 +843,9 @@ class AllAtomInterfaceQUBOBuilder:
             self.site_scores=np.asarray(site_scores,dtype=np.float64)
             if self.site_scores.shape!=(len(ids),) or not np.isfinite(self.site_scores).all():
                 raise ValueError("site_scores must be finite and aligned with active_residues")
-        if chi1_angles is None and len(ids)*3>30:
+        if build_candidates and chi1_angles is None and len(ids)*3>30:
             raise ValueError("Adaptive all-atom mode requires at most 10 Active residues under the 30-variable budget")
-        if chi1_angles is not None and len(ids)*len(chi1_angles)>30:
+        if build_candidates and chi1_angles is not None and len(ids)*len(chi1_angles)>30:
             raise ValueError("Legacy chi1 angle override exceeds the 30-variable budget")
         structure_path=Path(structure_path)
         structure=gemmi.read_structure(str(structure_path))
@@ -857,7 +858,7 @@ class AllAtomInterfaceQUBOBuilder:
         protein=read_atomistic_structure(structure_path)
         allatom_dunbrack_bins={}
         allatom_backbone_angles={}
-        if self.rotamer_mode in ("dunbrack2010","pyrosetta_dun10") and chi1_angles is None:
+        if build_candidates and self.rotamer_mode in ("dunbrack2010","pyrosetta_dun10") and chi1_angles is None:
             requested=set()
             for rid in ids:
                 residue_name=protein[rid]["name"]
@@ -937,6 +938,10 @@ class AllAtomInterfaceQUBOBuilder:
         for a,b in self.topology.bonds():
             bonds[a.index].add(b.index); bonds[b.index].add(a.index)
         self.active_residues=ids; self.candidates=[]; self.site_to_variables={}; self.movable=set()
+        self.rotamer_tables = None
+        self.candidate_quality_exclusions = []
+        self.raw_rotamer_pool_sizes = []
+        self.retained_rotamers_per_site = []
         raw_candidates_by_site: dict[int, list[int]] = {}
         residue_one_letter: dict[int, str] = {}
         raw_pool_sizes: dict[int, int] = {}
@@ -962,6 +967,9 @@ class AllAtomInterfaceQUBOBuilder:
                 raise ValueError(f"Cyclic/crosslinked Active side chain unsupported: {rid}")
             indices=np.array(sorted(moving),dtype=int)
             site_heavy_mask[site] = np.array([atom_elements.get(int(idx), "") != "H" for idx in indices], dtype=bool)
+            self.movable.update(moving)
+            if not build_candidates:
+                continue
             if self.chi1_angles_override is None:
                 if self.rotamer_mode in ("dunbrack2010","pyrosetta_dun10") and one_letter not in "AG":
                     phi,psi=allatom_backbone_angles[rid]
@@ -990,7 +998,8 @@ class AllAtomInterfaceQUBOBuilder:
                     prior_probability=float(template.prior_probability),
                     indices=indices,positions=coordinates))
             raw_candidates_by_site[site]=variables
-            self.movable.update(moving)
+        if not build_candidates:
+            return
         if candidate_relax_iterations:
             for site, group in raw_candidates_by_site.items():
                 moving = set(self.candidates[group[0]]["indices"])
