@@ -113,6 +113,8 @@ class ExternalValidationFixes(unittest.TestCase):
         pdb = app.PDBFile(str(fixture))
         model = app.Modeller(pdb.topology, pdb.positions)
         model.deleteWater()
+        for chain in model.topology.chains():
+            chain.id = chain.id.strip() or "A"
         residue = next(r for r in model.topology.residues() if r.name == "LYS")
         rid = f"{residue.chain.id}:{residue.id}{residue.insertionCode.strip()}"
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"QP_OPENMM_PLATFORM": "Reference"}):
