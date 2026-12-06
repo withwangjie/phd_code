@@ -23,6 +23,30 @@ def function(path, name, namespace):
     return namespace[name]
 
 
+_CLEAN_GLY_LYS_GLY_PDB = """\
+ATOM      1  N   GLY A   1       0.000   0.000   0.000  1.00  0.00           N
+ATOM      2  CA  GLY A   1       1.458   0.000   0.000  1.00  0.00           C
+ATOM      3  C   GLY A   1       2.009  -0.711  -1.231  1.00  0.00           C
+ATOM      4  O   GLY A   1       1.745  -1.893  -1.448  1.00  0.00           O
+ATOM      5  N   LYS A   2       2.778   0.018  -2.035  1.00  0.00           N
+ATOM      6  CA  LYS A   2       3.368  -0.541  -3.245  1.00  0.00           C
+ATOM      7  C   LYS A   2       4.890  -0.467  -3.202  1.00  0.00           C
+ATOM      8  O   LYS A   2       5.465   0.617  -3.103  1.00  0.00           O
+ATOM      9  CB  LYS A   2       2.941   0.267  -4.472  1.00  0.00           C
+ATOM     10  CG  LYS A   2       3.512  -0.247  -5.783  1.00  0.00           C
+ATOM     11  CD  LYS A   2       3.049   0.601  -6.957  1.00  0.00           C
+ATOM     12  CE  LYS A   2       3.620   0.086  -8.269  1.00  0.00           C
+ATOM     13  NZ  LYS A   2       3.166   0.917  -9.419  1.00  0.00           N
+ATOM     14  N   GLY A   3       5.537  -1.625  -3.277  1.00  0.00           N
+ATOM     15  CA  GLY A   3       6.993  -1.694  -3.246  1.00  0.00           C
+ATOM     16  C   GLY A   3       7.542  -2.331  -4.518  1.00  0.00           C
+ATOM     17  O   GLY A   3       6.784  -2.713  -5.409  1.00  0.00           O
+ATOM     18  OXT GLY A   3       8.781  -2.453  -4.625  1.00  0.00           O
+TER
+END
+"""
+
+
 class ExternalValidationFixes(unittest.TestCase):
     def test_builder_signature_and_candidate_bypass(self):
         source = tree("src/nanoqc/qubo/allatom_qubo.py")
@@ -106,23 +130,12 @@ class ExternalValidationFixes(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("openmm") is not None,
                          "OpenMM is not installed")
     def test_real_relax_only_builder(self):
-        from openmm import app
         from nanoqc.qubo.allatom_qubo import AllAtomInterfaceQUBOBuilder
-        # OpenMM ships this complete protein/water fixture with its app package.
-        fixture = Path(app.__file__).parent / "data" / "test.pdb"
-        pdb = app.PDBFile(str(fixture))
-        model = app.Modeller(pdb.topology, pdb.positions)
-        model.deleteWater()
-        for chain in model.topology.chains():
-            chain.id = chain.id.strip() or "A"
-        residue = next(r for r in model.topology.residues() if r.name == "LYS")
-        rid = f"{residue.chain.id}:{residue.id}{residue.insertionCode.strip()}"
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"QP_OPENMM_PLATFORM": "Reference"}):
             source = Path(tmp) / "protein.pdb"
-            with source.open("w") as handle:
-                app.PDBFile.writeFile(model.topology, model.positions, handle, keepIds=True)
+            source.write_text(_CLEAN_GLY_LYS_GLY_PDB, encoding="utf-8")
             with patch("nanoqc.qubo.allatom_qubo._apply_sidechain_chis", side_effect=AssertionError("candidate generated")):
-                builder = AllAtomInterfaceQUBOBuilder(source, [rid], build_candidates=False, chi1_angles=[0.0])
+                builder = AllAtomInterfaceQUBOBuilder(source, ["A:2"], build_candidates=False, chi1_angles=[0.0])
             self.assertEqual(builder.candidates, [])
             self.assertIsNone(builder.rotamer_tables)
             self.assertTrue(builder.movable)
