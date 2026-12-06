@@ -276,6 +276,81 @@ class TestNatCommUpgrades(unittest.TestCase):
         self.assertEqual(len(rk), 2)
         self.assertLess(rk[1]["selected_rmsd"], rk[0]["selected_rmsd"])
 
+    def test_error_budget_and_reranking_real_run_schemas(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            cal_dir = run / "calibration"
+            cal_dir.mkdir(parents=True)
+            (cal_dir / "coarse_to_amber.json").write_text(
+                json.dumps(
+                    dict(
+                        intercept=1.0,
+                        prior_weight=0.5,
+                        vhh_environment_weight=0.5,
+                        antigen_weight=0.5,
+                        pair_weight=0.5,
+                    )
+                ),
+                encoding="utf-8",
+            )
+            (cal_dir / "coarse_to_amber_train.csv").write_text(
+                "pdb_id,prior_energy,vhh_environment_energy,antigen_energy,pair_energy,amber_delta_kcal\n"
+                "1syn,-1.0,0.2,0.1,-0.3,-10.0\n"
+                "1syn,-0.5,0.4,0.2,-0.1,-5.0\n"
+                "1syn,0.5,0.8,0.6,0.2,4.0\n"
+                "1syn,1.2,1.0,0.9,0.5,12.0\n",
+                encoding="utf-8",
+            )
+
+            exp_dir = run / "validation_queue" / "results" / "1syn" / "seed_42" / "experiment"
+            exp_dir.mkdir(parents=True)
+            np.savez(
+                exp_dir / "allatom_qubo.npz",
+                physical_self=np.array([-2.0, 0.5, -1.0, 1.0], dtype=np.float64),
+                physical_pair=np.zeros((4, 4), dtype=np.float64),
+            )
+            (exp_dir / "allatom_mapping.json").write_text(
+                json.dumps(dict(metadata=dict(physical_constant_offset=-100.0))),
+                encoding="utf-8",
+            )
+            for method, bits, rel_e, rmsd in (
+                ("qaoa", [1, 0, 0, 1], -102.0, 1.2),
+                ("sa", [1, 0, 1, 0], -104.5, 0.7),
+                ("uniform", [0, 1, 1, 0], -100.2, 1.8),
+                ("greedy", [0, 1, 0, 1], -99.5, 2.1),
+            ):
+                payload = dict(
+                    selected_bits=bits,
+                    relaxation=dict(
+                        discrete_energy_kcal=-101.0,
+                        relaxed_energy_kcal=rel_e,
+                        qubo_energy_kcal=-101.0,
+                    ),
+                    structure_after_relaxation=dict(sidechain_rmsd_angstrom=rmsd),
+                )
+                if method == "qaoa":
+                    payload["counts"] = [
+                        dict(bits=[1, 0, 0, 1], count=60),
+                        dict(bits=[1, 0, 1, 0], count=30),
+                        dict(bits=[0, 1, 1, 0], count=10),
+                    ]
+                (exp_dir / f"{method}_result.json").write_text(json.dumps(payload), encoding="utf-8")
+
+            rc = error_budget_and_reranking.main(
+                ["--run-dir", str(run), "--k-values", "1", "3", "--workers", "1"]
+            )
+            self.assertEqual(rc, 0)
+            summary = json.loads(
+                (run / "analysis" / "a64" / "plan_b_error_reranking" / "error_reranking_summary.json")
+                .read_text(encoding="utf-8")
+            )
+            self.assertGreater(summary["pair_count"], 0)
+            self.assertEqual(summary["calibration_pair_count"], 4)
+            self.assertEqual(summary["validation_pair_count"], 4)
+            self.assertGreater(summary["rerank_rows"], 0)
+            self.assertIn("calibration_coarse_uncalibrated_vs_amber", summary["error_budget"])
+            self.assertIn("validation_allatom_discrete_vs_relaxed", summary["error_budget"])
+
 
 if __name__ == "__main__":
     unittest.main()
