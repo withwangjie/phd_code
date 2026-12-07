@@ -179,10 +179,15 @@ class ExternalValidationFixes(unittest.TestCase):
         src_ast = tree("src/nanoqc/qubo/allatom_qubo.py")
         cls_node = next(n for n in src_ast.body if isinstance(n, ast.ClassDef)
                         and n.name == "_ExactForces")
+        class _StubTables:
+            @staticmethod
+            def of(_sys):
+                return None
+
         ns = {
             "Any": Any, "Optional": Optional, "math": math, "np": np,
             "_PAIR_FORCE_BUDGET": 1.0, "FIXED_POINT_FORCE_LIMIT_KJ_MOL_NM": 1e9,
-            "_NonbondedTables": types.SimpleNamespace(of=lambda _sys: None),
+            "_NonbondedTables": _StubTables,
             "_ClosePairs": None,
         }
         exec(compile(ast.Module(body=[cls_node], type_ignores=[]), "allatom_qubo.py", "exec"), ns)
