@@ -216,13 +216,15 @@ def _run_pyrosetta_active_only(
         PreventRepackingRLT,
         RestrictToRepackingRLT,
     )
-    from pyrosetta.rosetta.core.pack.task.residue_selector import ResidueIndexSelector
+    from pyrosetta.rosetta.core.select.residue_selector import ResidueIndexSelector
     from pyrosetta.rosetta.protocols.minimization_packing import PackRotamersMover
 
     if not pyrosetta.rosetta.basic.was_init_called():
         pyrosetta.init(
             f"-mute all -constant_seed -jran {int(seed)} -ignore_zero_occupancy false"
         )
+    else:
+        pyrosetta.rosetta.numeric.random.rg().set_seed("mt19937", int(seed))
     # Write clean PDB with consecutive numbering for PyRosetta, mirroring FASPR order mapping
     tmp_pdb = destination_cif.with_suffix(".rosetta_in.pdb")
     order = write_faspr_input(source_cif, tmp_pdb)

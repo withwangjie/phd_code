@@ -142,6 +142,35 @@ class ExternalValidationFixes(unittest.TestCase):
             result = builder.relax_positions(builder.base_positions, Path(tmp) / "relaxed.cif", minimize_iterations=0)
             self.assertEqual(result["movable_atoms"], len(builder.movable))
 
+    def test_pyrosetta_selector_import_path(self):
+        source = tree("src/nanoqc/experiments/run_external_structure_baselines.py")
+        fn = next(n for n in source.body if isinstance(n, ast.FunctionDef)
+                  and n.name == "_run_pyrosetta_active_only")
+        imports = [n for n in ast.walk(fn) if isinstance(n, ast.ImportFrom)
+                   and any(alias.name == "ResidueIndexSelector" for alias in n.names)]
+        self.assertEqual([n.module for n in imports],
+                         ["pyrosetta.rosetta.core.select.residue_selector"])
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("pyrosetta") is not None and importlib.util.find_spec("gemmi") is not None,
+        "PyRosetta/gemmi not installed",
+    )
+    def test_real_pyrosetta_active_only(self):
+        import gemmi
+        from nanoqc.experiments.run_external_structure_baselines import _run_pyrosetta_active_only
+        with tempfile.TemporaryDirectory() as tmp:
+            pdb_path = Path(tmp) / "protein.pdb"
+            pdb_path.write_text(_CLEAN_GLY_LYS_GLY_PDB, encoding="utf-8")
+            st = gemmi.read_structure(str(pdb_path))
+            st.setup_entities()
+            source_cif = Path(tmp) / "input.cif"
+            st.make_mmcif_document().write_file(str(source_cif))
+            dest_cif = Path(tmp) / "pyrosetta_active_only.cif"
+            _run_pyrosetta_active_only(source_cif, dest_cif, ["A:2"], seed=42)
+            self.assertTrue(dest_cif.is_file() and dest_cif.stat().st_size > 0)
+            out = gemmi.read_structure(str(dest_cif))
+            self.assertEqual(len(out), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
