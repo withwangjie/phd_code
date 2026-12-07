@@ -147,7 +147,10 @@ class _ExactForces:
         self.movable = np.asarray(sorted(movable), dtype=np.int64)
         self.reference = None
         self.reference_evaluations = 0
-        self.guarded = context.getPlatform().getName() not in ("Reference", "CPU")
+        # OpenMM's CPU platform accumulates forces/energies in single precision
+        # (float32, max ~3.4e38) and CUDA uses a fixed-point buffer; both can
+        # overflow on severe steric overlaps, so only Reference (float64) is unguarded.
+        self.guarded = context.getPlatform().getName() != "Reference"
         self.safe_distance_nm = None
         self.excluded: set[tuple[int, int]] = set()
         self._pairs = None
@@ -206,9 +209,21 @@ class _ExactForces:
             self.reference_evaluations += 1
         target.setPositions(positions_nm * unit.nanometer)
         state = target.getState(getEnergy=True, getForces=True)
-        return (float(state.getPotentialEnergy().value_in_unit(unit.kilojoules_per_mole)),
-                np.asarray(state.getForces(asNumpy=True).value_in_unit(
-                    unit.kilojoules_per_mole / unit.nanometer), dtype=np.float64))
+        energy = float(state.getPotentialEnergy().value_in_unit(unit.kilojoules_per_mole))
+        forces = np.asarray(state.getForces(asNumpy=True).value_in_unit(
+            unit.kilojoules_per_mole / unit.nanometer), dtype=np.float64)
+        if self.guarded and target is self.context and (not math.isfinite(energy) or not np.isfinite(forces).all()):
+            if self.reference is None:
+                mm = self._mm
+                self.reference = mm.Context(self.context.getSystem(), mm.VerletIntegrator(0.001),
+                                            mm.Platform.getPlatformByName("Reference"))
+            self.reference_evaluations += 1
+            self.reference.setPositions(positions_nm * unit.nanometer)
+            ref_state = self.reference.getState(getEnergy=True, getForces=True)
+            energy = float(ref_state.getPotentialEnergy().value_in_unit(unit.kilojoules_per_mole))
+            forces = np.asarray(ref_state.getForces(asNumpy=True).value_in_unit(
+                unit.kilojoules_per_mole / unit.nanometer), dtype=np.float64)
+        return energy, forces
 
 
 def _capped_lbfgs(objective, x0: np.ndarray, *, max_iterations: int, max_atom_step: float,
@@ -1150,10 +1165,29 @@ class AllAtomInterfaceQUBOBuilder:
             used.add(c["site"]); positions[c["indices"]]=c["positions"]
         return positions
 
+    def _ensure_reference_context(self) -> Any:
+        """Return a cached double-precision Reference context for float32/fixed-point overflow."""
+        ctx = getattr(self, "_reference_context", None)
+        if ctx is None:
+            ctx = self.mm.Context(
+                self.system,
+                self.mm.VerletIntegrator(0.001),
+                self.mm.Platform.getPlatformByName("Reference"),
+            )
+            self._reference_context = ctx
+        return ctx
+
     def energy(self, positions: np.ndarray) -> float:
         """Full Amber14 potential including bonded and exception terms, kcal/mol."""
+        self._last_energy_positions = positions
+        self._last_energy_used_reference = False
         self.context.setPositions(positions*self.unit.nanometer)
         value=float(self.context.getState(getEnergy=True).getPotentialEnergy().value_in_unit(self.unit.kilocalorie_per_mole))
+        if not math.isfinite(value) and self.context.getPlatform().getName() != "Reference":
+            ref = self._ensure_reference_context()
+            ref.setPositions(positions * self.unit.nanometer)
+            value = float(ref.getState(getEnergy=True).getPotentialEnergy().value_in_unit(self.unit.kilocalorie_per_mole))
+            self._last_energy_used_reference = True
         if not math.isfinite(value): raise FloatingPointError("Nonfinite all-atom energy")
         return value
 
@@ -1674,6 +1708,22 @@ class AllAtomInterfaceQUBOBuilder:
 
     def energy_components(self) -> dict[str, float]:
         """Force-group energies at the currently set positions; no energy clipping."""
-        return {name:float(self.context.getState(getEnergy=True,groups={group})
+        if (getattr(self, "_last_energy_used_reference", False)
+                and getattr(self, "_last_energy_positions", None) is not None):
+            target = self._ensure_reference_context()
+            target.setPositions(self._last_energy_positions * self.unit.nanometer)
+        else:
+            target = self.context
+        components = {name:float(target.getState(getEnergy=True,groups={group})
             .getPotentialEnergy().value_in_unit(self.unit.kilocalories_per_mole))
             for name,group in self.energy_force_groups.items()}
+        if (target is self.context
+                and self.context.getPlatform().getName() != "Reference"
+                and getattr(self, "_last_energy_positions", None) is not None
+                and any(not math.isfinite(val) for val in components.values())):
+            ref = self._ensure_reference_context()
+            ref.setPositions(self._last_energy_positions * self.unit.nanometer)
+            components = {name: float(ref.getState(getEnergy=True, groups={group})
+                .getPotentialEnergy().value_in_unit(self.unit.kilocalories_per_mole))
+                for name, group in self.energy_force_groups.items()}
+        return components

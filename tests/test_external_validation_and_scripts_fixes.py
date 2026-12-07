@@ -1,13 +1,17 @@
 """Dependency-independent regressions for external validation and launch scripts."""
 import ast
 import importlib.util
+import math
 import os
 from pathlib import Path
 import sys
 import tempfile
 import types
 import unittest
+from typing import Any, Optional
 from unittest.mock import Mock, patch
+
+import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -170,6 +174,116 @@ class ExternalValidationFixes(unittest.TestCase):
             self.assertTrue(dest_cif.is_file() and dest_cif.stat().st_size > 0)
             out = gemmi.read_structure(str(dest_cif))
             self.assertEqual(len(out), 1)
+
+    def test_exact_forces_guards_cpu_platform(self):
+        src_ast = tree("src/nanoqc/qubo/allatom_qubo.py")
+        cls_node = next(n for n in src_ast.body if isinstance(n, ast.ClassDef)
+                        and n.name == "_ExactForces")
+        ns = {
+            "Any": Any, "Optional": Optional, "math": math, "np": np,
+            "_PAIR_FORCE_BUDGET": 1.0, "FIXED_POINT_FORCE_LIMIT_KJ_MOL_NM": 1e9,
+            "_NonbondedTables": types.SimpleNamespace(of=lambda _sys: None),
+            "_ClosePairs": None,
+        }
+        exec(compile(ast.Module(body=[cls_node], type_ignores=[]), "allatom_qubo.py", "exec"), ns)
+        ExactForces = ns["_ExactForces"]
+
+        class FakeQty:
+            def __init__(self, val):
+                self._val = val
+
+            def value_in_unit(self, _u):
+                return self._val
+
+        class FakeCtx:
+            def __init__(self, name, e_val=1.0):
+                self._name = name
+                self._e_val = e_val
+
+            def getPlatform(self):
+                return types.SimpleNamespace(getName=lambda: self._name)
+
+            def getSystem(self):
+                return object()
+
+            def setPositions(self, _pos):
+                pass
+
+            def getState(self, **_kw):
+                return types.SimpleNamespace(
+                    getPotentialEnergy=lambda: FakeQty(self._e_val),
+                    getForces=lambda asNumpy=True: FakeQty(np.array([[self._e_val, 0.0, 0.0]])),
+                )
+
+        ref_ctx = FakeCtx("Reference", e_val=12.5)
+        fake_mm = types.SimpleNamespace(
+            VerletIntegrator=lambda dt: object(),
+            Platform=types.SimpleNamespace(getPlatformByName=lambda name: name),
+            Context=lambda sys_, integ, plat: ref_ctx,
+        )
+        fake_unit = types.SimpleNamespace(
+            nanometer=1.0, kilojoules_per_mole=1.0,
+        )
+        with patch.dict(sys.modules, {"openmm": fake_mm}):
+            self.assertFalse(ExactForces(FakeCtx("Reference"), {0}).guarded)
+            self.assertTrue(ExactForces(FakeCtx("CUDA"), {0}).guarded)
+            cpu_ef = ExactForces(FakeCtx("CPU", e_val=float("inf")), {0})
+            self.assertTrue(cpu_ef.guarded)
+            cpu_ef.needs_reference = lambda _pos: False
+            energy, forces = cpu_ef(np.zeros((1, 3)), fake_unit)
+            self.assertEqual(energy, 12.5)
+            self.assertTrue(np.isfinite(forces).all())
+            self.assertEqual(cpu_ef.reference_evaluations, 1)
+
+    def test_energy_falls_back_to_reference_on_float32_overflow(self):
+        src_ast = tree("src/nanoqc/qubo/allatom_qubo.py")
+        cls_node = next(n for n in src_ast.body if isinstance(n, ast.ClassDef)
+                        and n.name == "AllAtomInterfaceQUBOBuilder")
+        methods = [n for n in cls_node.body if isinstance(n, ast.FunctionDef)
+                   and n.name in ("_ensure_reference_context", "energy", "energy_components")]
+        stub_cls = ast.fix_missing_locations(ast.ClassDef(
+            name="_BuilderSlice", bases=[], keywords=[], body=methods, decorator_list=[],
+        ))
+        ns = {"Any": Any, "Optional": Optional, "math": math, "np": np}
+        exec(compile(ast.Module(body=[stub_cls], type_ignores=[]), "allatom_qubo.py", "exec"), ns)
+        BuilderSlice = ns["_BuilderSlice"]
+
+        class FakeQty:
+            def __init__(self, val):
+                self._val = val
+
+            def value_in_unit(self, _u):
+                return self._val
+
+        class FakeCtx:
+            def __init__(self, name, e_val):
+                self._name = name
+                self._e_val = e_val
+
+            def getPlatform(self):
+                return types.SimpleNamespace(getName=lambda: self._name)
+
+            def setPositions(self, _pos):
+                pass
+
+            def getState(self, **_kw):
+                return types.SimpleNamespace(getPotentialEnergy=lambda: FakeQty(self._e_val))
+
+        b = BuilderSlice()
+        ref_ctx = FakeCtx("Reference", -42.5)
+        b.context = FakeCtx("CPU", float("inf"))
+        b.system = object()
+        b.energy_force_groups = {"0:NonbondedForce": 0}
+        b.unit = types.SimpleNamespace(nanometer=1.0, kilocalorie_per_mole=1.0, kilocalories_per_mole=1.0)
+        b.mm = types.SimpleNamespace(
+            VerletIntegrator=lambda dt: object(),
+            Platform=types.SimpleNamespace(getPlatformByName=lambda name: name),
+            Context=lambda sys_, integ, plat: ref_ctx,
+        )
+        val = b.energy(np.zeros((2, 3)))
+        self.assertEqual(val, -42.5)
+        comps = b.energy_components()
+        self.assertEqual(comps, {"0:NonbondedForce": -42.5})
 
 
 if __name__ == "__main__":
