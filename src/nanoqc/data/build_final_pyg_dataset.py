@@ -16,9 +16,13 @@ import math
 import pathlib
 import random
 import re
+import sys
 import threading
 import time
 import traceback
+
+if __name__ in ("__main__", "__mp_main__"):
+    sys.modules.setdefault("nanoqc.data.build_final_pyg_dataset", sys.modules[__name__])
 
 import gemmi
 import numpy as np

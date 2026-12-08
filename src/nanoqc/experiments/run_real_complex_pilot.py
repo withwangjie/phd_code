@@ -13,10 +13,14 @@ import csv
 import json
 import os
 import random
+import sys
 import multiprocessing as mp
 from pathlib import Path
 import traceback
 import time
+
+if __name__ in ("__main__", "__mp_main__"):
+    sys.modules.setdefault("nanoqc.experiments.run_real_complex_pilot", sys.modules[__name__])
 
 import numpy as np
 import torch

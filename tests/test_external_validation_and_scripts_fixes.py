@@ -489,6 +489,18 @@ class ExternalValidationFixes(unittest.TestCase):
             phenix_executable=Path("phenix"), timeout_seconds=17)
         ns["phenix_clashscore"].assert_called_once_with(Path("phenix"), Path("input.cif"), timeout=17)
 
+    def test_cli_facades_register_main_module_singleton(self):
+        for rel, canonical in (
+            ("src/nanoqc/data/audit_all_datasets.py", "nanoqc.data.audit_all_datasets"),
+            ("src/nanoqc/data/build_final_pyg_dataset.py", "nanoqc.data.build_final_pyg_dataset"),
+            ("src/nanoqc/model/train_egnn_pruning.py", "nanoqc.model.train_egnn_pruning"),
+            ("src/nanoqc/experiments/run_real_complex_pilot.py", "nanoqc.experiments.run_real_complex_pilot"),
+            ("src/nanoqc/experiments/generate_energy_calibration_dataset.py", "nanoqc.experiments.generate_energy_calibration_dataset"),
+        ):
+            src_text = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn('if __name__ in ("__main__", "__mp_main__"):', src_text, rel)
+            self.assertIn(f'sys.modules.setdefault("{canonical}", sys.modules[__name__])', src_text, rel)
+
 
 if __name__ == "__main__":
     unittest.main()

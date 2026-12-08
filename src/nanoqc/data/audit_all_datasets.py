@@ -15,8 +15,12 @@ import math
 import multiprocessing as mp
 import pathlib
 import re
+import sys
 import time
 import zipfile
+
+if __name__ in ("__main__", "__mp_main__"):
+    sys.modules.setdefault("nanoqc.data.audit_all_datasets", sys.modules[__name__])
 import gemmi
 import numpy as np
 from scipy.spatial import cKDTree

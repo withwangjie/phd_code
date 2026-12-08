@@ -25,7 +25,11 @@ import json
 import math
 import os
 import random
+import sys
 import time
+
+if __name__ in ("__main__", "__mp_main__"):
+    sys.modules.setdefault("nanoqc.model.train_egnn_pruning", sys.modules[__name__])
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path

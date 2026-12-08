@@ -21,6 +21,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+if __name__ in ("__main__", "__mp_main__"):
+    sys.modules.setdefault("nanoqc.experiments.generate_energy_calibration_dataset", sys.modules[__name__])
+
 import numpy as np
 import torch
 
