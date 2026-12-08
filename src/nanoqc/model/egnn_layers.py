@@ -282,6 +282,7 @@ class EGNNInterfaceScorer(nn.Module):
         return result if return_logits else torch.sigmoid(result)
 
 
+@dataclass(frozen=True)
 class ModelLoadInfo:
     """Provenance of the EGNN weights used for pruning."""
 

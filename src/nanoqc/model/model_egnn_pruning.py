@@ -384,8 +384,6 @@ def build_ablation_subgraph(data: Any, active: torch.Tensor, radius: float) -> A
 # just to load EGNN weights).
 # ---------------------------------------------------------------------------
 
-@dataclass(frozen=True)
-
 def load_interface_scorer(
     checkpoint_path: Path,
     *,
