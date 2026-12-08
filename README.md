@@ -380,61 +380,48 @@ docs/      METHODS_EVIDENCE.md (design-to-literature register), RESULTS_CONTRACT
            PROTOCOL_AMENDMENTS.md (dated post-freeze protocol changes),
            PIPELINE_WALKTHROUGH.md (stage-by-stage walkthrough of what each stage does and why)
 scripts/   deploy_launch.sh, run_full_experiment.sh, formal_preflight.sh, check_status.sh,
-           repair_openmm_cuda.sh, prepare_external_vhh.sh,
+           run_natcomm_plan_b.sh, run_supplement_a64.sh, repair_openmm_cuda.sh, prepare_external_vhh.sh,
            diagnose_calibration_eligibility.py, diagnose_calibration_relaxation.py (read-only),
            discover_external_vhh.py (candidate discovery for manual curation)
 src/nanoqc/
-  pipeline/     run_full_experiment.py (entry point: Orchestrator core, resume, main),
-                orchestrator_common.py (stage order, fingerprint list, StageResult),
-                config_validation.py (frozen-protocol validator), run_records.py (manifest, results audit),
-                stages_data.py (env_check .. queue_freeze), stages_training.py (egnn_train,
-                energy_calibration, method_sensitivity), stages_quantum.py (qc_benchmark,
-                quantum_exploration), stages_structure.py (structure_experiment, external_validation),
-                stages_reporting.py (statistics, final_report), stage_contracts.py (result contracts),
-                resolve_server_config.py
-  data/         audit_all_datasets.py (structure audit CLI), audit_structures.py (assembly/structure reading),
-                build_final_pyg_dataset.py (audited graphs + split),
-                complex_extraction.py (atom extraction, antigen partner-chain selection),
-                graph_build_parallel.py (spawned graph/homology workers),
-                build_foldseek_pairs.py (antigen-chain-only pair table),
-                build_independence_cluster_map.py, carve_holdout_clusters.py (antigen-fold holdout),
-                audit_external_vhh_independence.py, sequence_identity.py, safe_graph_load.py,
-                fetch_entry_resolution.py, convert_sabdab2_summary.py,
-                select_external_vhh_candidates.py, build_external_vhh_graphs.py,
-                prepare_external_vhh.py (external VHH set)
-  model/        model_egnn_pruning.py (interface scoring, Active-site selection, checkpoint loading),
-                train_egnn_pruning.py (leakage-controlled split, checkpoints, training CLI),
-                egnn_graph_data.py (dataset, labels, loaders), egnn_split_records.py (split records,
-                digests), egnn_metrics.py (AUC/F1 metrics, geometry baseline), egnn_training_loop.py
-                (epoch, validation, DDP, checkpoint files),
-                egnn_seed_sensitivity.py (development-only seed variance)
-  qubo/         subgraph_to_qubo.py (entry point, re-exports, self-test CLI),
-                coarse_qubo.py (InterfaceQUBOBuilder), allatom_qubo.py (AllAtomInterfaceQUBOBuilder),
-                rotamer_library.py (PyRosetta dun10 / legacy library), qubo_types.py (config, states,
-                QUBOResult), atomistic_structure.py (parsing, chi angles, evaluation), ising.py
-  quantum/      instance.py (quantum instance contract), resource_estimation.py (logical resources)
-  solvers/      qaoa_interface_sampler.py (XY-mixer QAOA: circuit, sampler class, CLI),
-                qaoa_optimization.py (optimizer mixin), qaoa_sampling.py (enumeration, sampling,
-                simulated annealing mixin), qaoa_results.py (result records, CVaR)
-  experiments/  batch_benchmark_hard_set.py (benchmark CLI: dispatches to one module per mode),
-                hard_set_evaluation.py (default mode), research_ablation.py (--research-ablation),
-                calibration_fit.py (ridge calibration fit), benchmark_statistics.py (--paired-statistics),
-                structure_benchmarks.py (all-atom modes), benchmark_common.py (fingerprint list),
-                fit_qaoa_transfer_parameters.py (train-split QAOA angle transfer),
-                run_real_complex_pilot.py (all-atom retrospective recovery, queue-freeze eligibility),
-                real_complex_preparation.py (target structure preparation, shared with calibration),
-                generate_energy_calibration_dataset.py, run_external_structure_baselines.py (FASPR / Phenix)
-  structure/    evaluate_complex_metrics.py (complex-metrics CLI), complex_atoms.py (reading, Kabsch,
-                contacts, Fnat), side_chain_metrics.py (Active side-chain RMSD, clashes, DockQ),
-                structural_quality.py, residue_tables.py
-  inference/    paired_statistics.py (incl. serial gatekeeping), analyze_quantum_scaling.py,
-                analyze_quantum_exploration.py, analyze_structure_recovery.py (RQ5)
-  reporting/    generate_final_research_report.py (report CLI, data/cost/limits sections),
-                report_common.py (ReportContext, readers), report_sections_quantum.py,
-                report_sections_structure.py, generate_figure1_pymol_script.py
-  common/       repo_io.py (hashing, layout), seed_streams.py, prediction_contract.py,
-                gpu_runtime.py / cpu_runtime.py (stage telemetry), stage_utilization.py (utilization summary),
-                device_errors.py (device limits are never scientific exclusions)
+  pipeline/     run_full_experiment.py + orchestrator_execution.py (Orchestrator, resume, CLI),
+                orchestrator_common.py, config_validation.py, run_records.py,
+                stages_data.py + stages_queue_freeze.py, stages_training.py + stages_calibration.py,
+                stages_quantum.py, stages_structure.py + stages_external.py,
+                stages_reporting.py, stage_contracts.py, resolve_server_config.py
+  data/         audit_all_datasets.py + audit_dataset_features.py, audit_structures.py,
+                build_final_pyg_dataset.py + pyg_graph_construction.py, complex_extraction.py,
+                graph_build_parallel.py, build_foldseek_pairs.py, build_independence_cluster_map.py,
+                carve_holdout_clusters.py, audit_external_vhh_independence.py, sequence_identity.py,
+                safe_graph_load.py, fetch_entry_resolution.py, convert_sabdab2_summary.py,
+                select_external_vhh_candidates.py, build_external_vhh_graphs.py, prepare_external_vhh.py
+  model/        model_egnn_pruning.py + egnn_layers.py, train_egnn_pruning.py + egnn_checkpoint_io.py,
+                egnn_graph_data.py, egnn_split_records.py, egnn_metrics.py,
+                egnn_training_loop.py, egnn_seed_sensitivity.py
+  qubo/         subgraph_to_qubo.py (entry & re-exports), coarse_qubo.py + coarse_qubo_rotamers.py,
+                allatom_qubo.py + allatom_openmm_forces.py + allatom_geometry.py + allatom_relaxation.py,
+                rotamer_library.py, qubo_types.py, atomistic_structure.py, ising.py
+  quantum/      instance.py, resource_estimation.py
+  solvers/      qaoa_interface_sampler.py + qaoa_cli.py, qaoa_optimization.py + qaoa_robust_optimization.py,
+                qaoa_sampling.py + qaoa_classical_baselines.py, qaoa_results.py
+  experiments/  batch_benchmark_hard_set.py, hard_set_evaluation.py + hard_set_target_eval.py,
+                research_ablation.py + ablation_case_runner.py, calibration_fit.py,
+                benchmark_statistics.py, structure_benchmarks.py + structure_recovery_benchmark.py,
+                benchmark_common.py, fit_qaoa_transfer_parameters.py, run_real_complex_pilot.py +
+                real_complex_pilot_helpers.py, real_complex_preparation.py, relax_only_diagnostic.py,
+                generate_energy_calibration_dataset.py + energy_calibration_workers.py,
+                training_energy_diagnostic.py, run_external_structure_baselines.py (FASPR/PyRosetta/Phenix)
+  structure/    evaluate_complex_metrics.py + complex_trajectory_metrics.py, complex_atoms.py,
+                side_chain_metrics.py, physical_quality.py, structural_quality.py, residue_tables.py
+  inference/    paired_statistics.py, analyze_quantum_scaling.py, analyze_quantum_exploration.py,
+                analyze_structure_recovery.py
+  reporting/    generate_final_research_report.py, report_common.py, report_sections_quantum.py,
+                report_sections_structure.py, report_question_ledger.py, generate_figure1_pymol_script.py
+  supplement/   common.py, noise_simulation.py + noise_circuit_model.py, classical_baselines.py,
+                forcefield_sensitivity.py, mixer_symmetry_ablation.py, codesign_hardness.py,
+                error_budget_and_reranking.py + error_budget_metrics.py
+  common/       repo_io.py, seed_streams.py, prediction_contract.py, gpu_runtime.py, cpu_runtime.py,
+                stage_utilization.py, device_errors.py
 tests/     regression suite run by formal_preflight.sh (`python -m pytest tests`)
 ```
 
@@ -443,20 +430,16 @@ root with `src/` on `PYTHONPATH`; the scripts in `scripts/` set this up. Run
 manifests keep fingerprinting modules under their bare file names
 (`code_sha256["subgraph_to_qubo.py"]`), resolved through
 `nanoqc.common.repo_io.MODULE_LAYOUT`; every module under `src/nanoqc/` must be
-registered there, which `tests/test_refactor_equivalence.py` enforces.
+registered there, which `tests/test_refactor_provenance.py` enforces.
 
-No source file exceeds 1000 lines. The former large files
-(`run_full_experiment.py`, `subgraph_to_qubo.py`, `batch_benchmark_hard_set.py`,
-`qaoa_interface_sampler.py`, `train_egnn_pruning.py`, `evaluate_complex_metrics.py`,
-`generate_final_research_report.py`, `build_final_pyg_dataset.py`,
-`audit_all_datasets.py`) are now entry points over focused modules; import a
-function from the module that defines it. Every split-out module is in the code
-fingerprints (`ORCHESTRATED_SCRIPTS`, the benchmark's `SHARED_HELPER_MODULES`),
-which tests check against the actual imports. Functions that read a threshold
-the command line rebinds at start-up (`global` in `main`) stay in their entry
-module, so a moved function never reads a stale copy.
-Read-only diagnostics live in `scripts/` precisely so they stay outside that
-formal module layout.
+Every `.py` and `.sh` file in `src/`, `tests/`, and `scripts/` is modularized to
+at most 600 lines. Original entry points keep facade re-exports for backward
+compatibility, and all 11 split CLI entry points register `sys.modules` under
+their canonical module name when invoked as `__main__` or `__mp_main__` so
+`python -m` and spawned workers never double-import mutable globals. Every split
+module is tracked in `MODULE_LAYOUT`, `ORCHESTRATED_SCRIPTS`, and
+`SHARED_HELPER_MODULES` (verified against actual imports by `tests/`). Read-only
+diagnostics live in `scripts/` outside the orchestrated module layout.
 
 ## Literature basis
 

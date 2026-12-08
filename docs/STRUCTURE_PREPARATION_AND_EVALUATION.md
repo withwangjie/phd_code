@@ -42,15 +42,20 @@ new candidate filter. If decomposition fails, `allatom_build_failure.json`
 preserves available preparation and candidate diagnostics.
 
 For a newly frozen run under A45, generated recovery inputs use a fixed maximum
-of 32 deterministic draws per target and seed. The first draw whose topology,
-inter-residue heavy-atom distance (at least 1.0 A), and topology-excluded
-all-atom nonbonded distance (at least 0.4 A) pass is used for every method and
-the relax-only control. Every rejected draw is recorded. If none passes, that
-seed fails and remains in the frozen denominator. Neither reference similarity,
-energy nor a solver result enters selection. These are generated-input rules;
-candidate or solver-output failures remain method failures, not source-data
-exclusions. The draw selection changes the tested input distribution and cannot
-be applied retrospectively to relabel previous runs.
+of 256 deterministic draws per target and seed (`perturbation_max_attempts: 256`).
+The first draw whose topology, inter-residue heavy-atom distance (at least 1.0 A),
+and topology-excluded all-atom nonbonded distance (at least 0.4 A) pass is used
+for every method and the relax-only control. When `rehydrogenated_geometry()`
+checks post-addition geometry before admitting a draw, it executes the exact
+disk mmCIF round-trip (`write_structure(..., strip_hydrogens=True)` followed by
+`PDBxFile` and deterministic `Modeller.addHydrogens(seed=...)`) so pre-check
+hydrogens match the downstream reloaded `relax_only` control bitwise. Every
+rejected draw is recorded; if none passes, that seed fails and remains in the
+frozen denominator. Neither reference similarity, energy nor a solver result
+enters selection. These are generated-input rules; candidate or solver-output
+failures remain method failures, not source-data exclusions. The draw selection
+changes the tested input distribution and cannot be applied retrospectively to
+relabel previous runs.
 
 ## 3. Uniform relaxation and measured acceptance
 
@@ -59,8 +64,15 @@ iteration budget. There is no reference-guided state selection, energy clipping,
 new random start or silent increase of that budget. The exact-potential movable
 coordinate optimizer may restart its L-BFGS-B history within that same total
 iteration cap when the measured residual force remains high (A44); every restart
-and the final force are recorded. This numerical continuation does not change
-the physical acceptance rule or guarantee that a difficult pose will pass.
+and the final force are recorded. On non-`Reference` OpenMM platforms (`CPU`
+float32 accumulation or `CUDA` fixed-point force buffers), `_ExactForces`,
+`energy()`, `energy_components()`, `_site_switched_energy()`, and
+`relax_positions()` fall back cleanly to OpenMM's double-precision `Reference`
+platform whenever severe overlaps risk overflow or float32 energy-monotonicity
+disagreement. External baseline Active-only OpenMM relaxation reuses the same
+relaxation path with `build_candidates=False`. This numerical continuation does
+not change the physical acceptance rule or guarantee that a difficult pose will
+pass.
 
 For each output, record discrete and relaxed force-group energies, closest
 nonbonded pair, extreme pair count and residual forces. Force groups distinguish

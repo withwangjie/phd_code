@@ -247,7 +247,7 @@ E(n) 等变 GNN [R1] 输出残基级界面概率。
 | 学习率 / 权重衰减 | 1e-3 / 1e-5 |
 | 最大轮数 / 早停耐心 | 50 / 5 |
 | 梯度裁剪 | 5.0 |
-| 混合精度 | 开 |
+| 混合精度 | 关（FP32，见 A20） |
 
 训练/内部验证划分沿用 `queue_freeze` 的分层组件加名称哈希折（验证折 0），
 不做随机 90/10。
@@ -359,7 +359,7 @@ VAL/LEU 甲基不按对称处理（A3）。
 把每张图绑定到原始结构文件核验残基与 CA 坐标。`repeats: 10`，
 `min_clusters: 10`。
 
-同时跑成熟结构基线：FASPR 重建、Phenix clashscore，超时 1800 秒。
+同时跑成熟结构基线：FASPR 重建、PyRosetta `pyrosetta_active_only`、Active-only OpenMM 约束松弛（`build_candidates=False`，`--relax-iterations`）与 Phenix clashscore（超时 1800 秒，且各基线独立容错互不吞没内部方法结果）。
 
 ## 十二、statistics
 
@@ -439,3 +439,11 @@ RUN=$(ls -td runs/experiments_full_run_* | head -1)
 cat $RUN/independence/cluster_adequacy.json
 cat $RUN/independence/antigen_fold_holdout.json
 ```
+
+---
+
+## 附：Plan B 补充实验与代码模块化维护规范
+
+- **补充分析启动入口**：`./scripts/run_natcomm_plan_b.sh` 封装了 Plan B 补充验证（噪声轨迹 `noise_simulation.py`、混合器对称消融 `mixer_symmetry_ablation.py`、Co-design 难度评估 `codesign_hardness.py`、误差预算与 Top-K 重排序 `error_budget_and_reranking.py` 及力场敏感性 `forcefield_sensitivity.py`）。
+- **单文件行数上限（≤ 600 行）**：`src/`、`tests/`、`scripts/` 下所有 `.py`/`.sh` 文件均保持 ≤ 600 行；原大型入口保留门面再导出以维持 CLI 与导入兼容。
+- **三处模块指纹与单例注册**：新增/拆分模块须同步登记至 `repo_io.py` (`MODULE_LAYOUT`)、`orchestrator_common.py` (`ORCHESTRATED_SCRIPTS`) 与 `benchmark_common.py` (`SHARED_HELPER_MODULES`)；所有带 `__main__` 的拆分入口须在顶部注册 `__main__`/`__mp_main__` 对应的 `sys.modules` 标准模块名，防止 `python -m` 与 `spawn` 子进程双重导入导致全局状态分裂。
