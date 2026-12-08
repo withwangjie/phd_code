@@ -176,7 +176,7 @@ class ExternalValidationFixes(unittest.TestCase):
             self.assertEqual(len(out), 1)
 
     def test_exact_forces_guards_cpu_platform(self):
-        src_ast = tree("src/nanoqc/qubo/allatom_qubo.py")
+        src_ast = tree("src/nanoqc/qubo/allatom_openmm_forces.py")
         cls_node = next(n for n in src_ast.body if isinstance(n, ast.ClassDef)
                         and n.name == "_ExactForces")
         class _StubTables:
@@ -241,9 +241,9 @@ class ExternalValidationFixes(unittest.TestCase):
             self.assertEqual(cpu_ef.reference_evaluations, 1)
 
     def test_energy_falls_back_to_reference_on_float32_overflow(self):
-        src_ast = tree("src/nanoqc/qubo/allatom_qubo.py")
+        src_ast = tree("src/nanoqc/qubo/allatom_relaxation.py")
         cls_node = next(n for n in src_ast.body if isinstance(n, ast.ClassDef)
-                        and n.name == "AllAtomInterfaceQUBOBuilder")
+                        and n.name == "AllAtomRelaxationMixin")
         methods = [n for n in cls_node.body if isinstance(n, ast.FunctionDef)
                    and n.name in ("_ensure_reference_context", "energy", "energy_components")]
         stub_cls = ast.fix_missing_locations(ast.ClassDef(
@@ -291,9 +291,9 @@ class ExternalValidationFixes(unittest.TestCase):
         self.assertEqual(comps, {"0:NonbondedForce": -42.5})
 
     def test_rehydrogenated_geometry_uses_disk_cif_roundtrip(self):
-        src_ast = tree("src/nanoqc/qubo/allatom_qubo.py")
+        src_ast = tree("src/nanoqc/qubo/allatom_relaxation.py")
         cls_node = next(n for n in src_ast.body if isinstance(n, ast.ClassDef)
-                        and n.name == "AllAtomInterfaceQUBOBuilder")
+                        and n.name == "AllAtomRelaxationMixin")
         fn = next(n for n in cls_node.body if isinstance(n, ast.FunctionDef)
                   and n.name == "rehydrogenated_geometry")
         body_src = ast.unparse(fn)
@@ -301,7 +301,7 @@ class ExternalValidationFixes(unittest.TestCase):
         self.assertIn("strip_hydrogens=True", body_src)
         self.assertIn("PDBxFile", body_src)
 
-        sb_ast = tree("src/nanoqc/experiments/structure_benchmarks.py")
+        sb_ast = tree("src/nanoqc/experiments/structure_recovery_benchmark.py")
         rec_fn = next(n for n in sb_ast.body if isinstance(n, ast.FunctionDef)
                       and n.name == "_recovery_benchmark_main")
         generator = next(n for n in ast.walk(rec_fn) if isinstance(n, ast.Assign)
@@ -325,7 +325,7 @@ class ExternalValidationFixes(unittest.TestCase):
 
 
     def test_switched_reference_fallback(self):
-        node = next(n for n in ast.walk(tree("src/nanoqc/qubo/allatom_qubo.py"))
+        node = next(n for n in ast.walk(tree("src/nanoqc/qubo/allatom_relaxation.py"))
                     if isinstance(n, ast.FunctionDef) and n.name == "_site_switched_energy")
         start = next(i for i, n in enumerate(node.body) if isinstance(n, ast.Assign)
                      and any(isinstance(t, ast.Name) and t.id == "integrator" for t in n.targets))
@@ -367,7 +367,7 @@ class ExternalValidationFixes(unittest.TestCase):
             energy({})
 
     def test_relax_float32_disagreement(self):
-        path = "src/nanoqc/qubo/allatom_qubo.py"
+        path = "src/nanoqc/qubo/allatom_relaxation.py"
         ns = {"np": np, "Path": Path, "Any": Any, "math": math,
               "topology_geometry_audit": lambda *a: {},
               "relaxation_force_audit": lambda *a, **k: {},
@@ -406,12 +406,14 @@ class ExternalValidationFixes(unittest.TestCase):
         arg = next(n for n in ast.walk(pilot) if isinstance(n, ast.Call) and n.args
                    and isinstance(n.args[0], ast.Constant) and n.args[0].value == "--loop-relax-iterations")
         self.assertEqual(next(k.value.value for k in arg.keywords if k.arg == "default"), 0)
-        sb = tree("src/nanoqc/experiments/structure_benchmarks.py")
-        for name in ("_allatom_experiment_main", "_recovery_benchmark_main"):
-            fn = next(n for n in sb.body if isinstance(n, ast.FunctionDef) and n.name == name)
+        for mod_path, name in (
+            ("src/nanoqc/experiments/structure_benchmarks.py", "_allatom_experiment_main"),
+            ("src/nanoqc/experiments/structure_recovery_benchmark.py", "_recovery_benchmark_main"),
+        ):
+            fn = next(n for n in tree(mod_path).body if isinstance(n, ast.FunctionDef) and n.name == name)
             self.assertIn("if args.loop_relax_iterations != 0:", ast.unparse(fn))
         for path, name, flag in (("stages_training.py", "stage_method_sensitivity", "--mixer-type"),
-                                 ("stages_structure.py", "stage_external_validation", "--relax-iterations")):
+                                 ("stages_external.py", "stage_external_validation", "--relax-iterations")):
             fn = next(n for n in ast.walk(tree("src/nanoqc/pipeline/"+path))
                       if isinstance(n, ast.FunctionDef) and n.name == name)
             self.assertIn(repr(flag), ast.unparse(fn))
@@ -433,7 +435,7 @@ class ExternalValidationFixes(unittest.TestCase):
                 find.assert_called_once_with(["override"], executable=True)
 
     def test_heavy_hex_distance_and_shell_guards(self):
-        source = tree("src/nanoqc/supplement/noise_simulation.py")
+        source = tree("src/nanoqc/supplement/noise_circuit_model.py")
         for n_qubits in (12, 18):
             assignment = next(n for n in ast.walk(source) if isinstance(n, ast.Assign)
                               and any(isinstance(t, ast.Name) and t.id == "d_hex" for t in n.targets))

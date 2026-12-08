@@ -206,7 +206,7 @@ def test_results_manifest_detects_same_size_artifact_change(tmp_path: Path) -> N
 
 
 def test_validation_freeze_requires_exact_graph_identity_and_frozen_accounting() -> None:
-    source=inspect.getsource(pilot.main)
+    source=inspect.getsource(pilot.main)+inspect.getsource(pilot._execute_structural_pilot)
     for token in ("source_id","graph_path","graph_sha256","frozen_set_accounting_ok"):
         assert token in source
     assert "completed_ids|failed_ids==set(frozen_target_ids)" in source
