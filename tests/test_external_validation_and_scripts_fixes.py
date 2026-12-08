@@ -496,6 +496,12 @@ class ExternalValidationFixes(unittest.TestCase):
             ("src/nanoqc/model/train_egnn_pruning.py", "nanoqc.model.train_egnn_pruning"),
             ("src/nanoqc/experiments/run_real_complex_pilot.py", "nanoqc.experiments.run_real_complex_pilot"),
             ("src/nanoqc/experiments/generate_energy_calibration_dataset.py", "nanoqc.experiments.generate_energy_calibration_dataset"),
+            ("src/nanoqc/solvers/qaoa_interface_sampler.py", "nanoqc.solvers.qaoa_interface_sampler"),
+            ("src/nanoqc/structure/evaluate_complex_metrics.py", "nanoqc.structure.evaluate_complex_metrics"),
+            ("src/nanoqc/pipeline/run_full_experiment.py", "nanoqc.pipeline.run_full_experiment"),
+            ("src/nanoqc/model/model_egnn_pruning.py", "nanoqc.model.model_egnn_pruning"),
+            ("src/nanoqc/supplement/error_budget_and_reranking.py", "nanoqc.supplement.error_budget_and_reranking"),
+            ("src/nanoqc/supplement/noise_simulation.py", "nanoqc.supplement.noise_simulation"),
         ):
             src_text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn('if __name__ in ("__main__", "__mp_main__"):', src_text, rel)

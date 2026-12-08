@@ -16,6 +16,11 @@ the scalar interface-score output).
 """
 
 from __future__ import annotations
+import sys
+
+if __name__ in ("__main__", "__mp_main__"):
+    sys.modules.setdefault("nanoqc.model.model_egnn_pruning", sys.modules[__name__])
+
 from nanoqc.common.device_errors import raise_if_resource_error
 from nanoqc.data.safe_graph_load import load_checkpoint_safe
 

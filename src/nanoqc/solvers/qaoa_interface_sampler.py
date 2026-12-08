@@ -21,7 +21,11 @@ from __future__ import annotations
 import argparse
 import itertools
 import math
+import sys
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
+
+if __name__ in ("__main__", "__mp_main__"):
+    sys.modules.setdefault("nanoqc.solvers.qaoa_interface_sampler", sys.modules[__name__])
 
 import numpy as np
 try:

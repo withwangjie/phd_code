@@ -30,7 +30,11 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 import time
+
+if __name__ in ("__main__", "__mp_main__"):
+    sys.modules.setdefault("nanoqc.supplement.noise_simulation", sys.modules[__name__])
 from pathlib import Path
 
 import numpy as np

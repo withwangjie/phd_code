@@ -21,7 +21,11 @@ import json
 import math
 import multiprocessing as mp
 import os
+import sys
 import time
+
+if __name__ in ("__main__", "__mp_main__"):
+    sys.modules.setdefault("nanoqc.supplement.error_budget_and_reranking", sys.modules[__name__])
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
