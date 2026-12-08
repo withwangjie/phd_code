@@ -168,7 +168,7 @@ def section_quantum_protocol(ctx: ReportContext) -> List[str]:
         f"- Primary protocol: p={primary.get('depth')}, max_evals={primary.get('max_evals')}, "
         f"objective={primary.get('objective')}, CVaR alpha={primary.get('cvar_alpha')}, "
         f"restarts={primary.get('restarts')}, eval_shots={primary.get('eval_shots')}, "
-        f"output_shots={primary.get('output_shots')}.",
+        f"output_shots={primary.get('output_shots')}, mixer_type={primary.get('mixer_type', 'complete')}.",
         f"- Predeclared benchmark ablation: objectives={ablation.get('objectives')}, restarts={ablation.get('restarts')}.",
         f"- Development-only sensitivity: p={sensitivity.get('depths')}, max_evals={sensitivity.get('max_evals')}, "
         f"eval_shots={sensitivity.get('eval_shots')}, CVaR alpha={sensitivity.get('cvar_alpha')}.",

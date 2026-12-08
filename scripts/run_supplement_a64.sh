@@ -18,7 +18,12 @@ source "${SCRIPT_DIR}/third_party_warning_policy.sh"
 [ -f .venv/bin/activate ] && source .venv/bin/activate
 
 [ $# -ge 1 ] || { echo "usage: $0 <run directory or name> [--workers N]" >&2; exit 2; }
-RUN="$1"; shift; [ -d "$RUN" ] || RUN="runs/$RUN"
+RUN_ROOT="${QP_RUN_ROOT:-}"
+if [ -z "$RUN_ROOT" ] && [ -f "${REPO_ROOT}/.runtime/server_resolution.json" ]; then
+    RUN_ROOT="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("run_root", ""))' "${REPO_ROOT}/.runtime/server_resolution.json")"
+fi
+RUN_ROOT="${RUN_ROOT:-/data/phd_code/runs}"
+RUN="$1"; shift; [ -d "$RUN" ] || RUN="${RUN_ROOT}/$RUN"
 [ -f "$RUN/run_manifest.json" ] || { echo "not a run directory: $RUN" >&2; exit 2; }
 WORKERS="$(python -c 'import os; print(min(64, max(1, (os.cpu_count() or 8) - 8)))')"
 while [ $# -gt 0 ]; do case "$1" in --workers) WORKERS="$2"; shift 2;; *) echo "unknown option $1" >&2; exit 2;; esac; done
@@ -26,7 +31,11 @@ OUT="$RUN/analysis/a64"; mkdir -p "$OUT"
 log() { echo "[a64 $(date +%H:%M:%S)] $*" | tee -a "$OUT/run.log"; }
 log "code $(git rev-parse --short HEAD); run $RUN; CPU workers $WORKERS"
 
-CONTROL_TARGET="$(ls "$RUN/validation_queue/prepared" | head -1)"
+shopt -s nullglob
+CONTROL_TARGETS=("$RUN"/validation_queue/prepared/*/)
+[ "${#CONTROL_TARGETS[@]}" -gt 0 ] || { echo "No prepared validation targets under $RUN" >&2; exit 1; }
+CONTROL_TARGET="${CONTROL_TARGETS[0]%/}"
+CONTROL_TARGET="${CONTROL_TARGET##*/}"
 log "1/4 reproduction control: frozen amber14_a50 on $CONTROL_TARGET seed 42"
 python -m nanoqc.supplement.forcefield_sensitivity --run-dir "$RUN" --arms amber14_a50 \
     --targets "$CONTROL_TARGET" --seeds 42 2>&1 | tee -a "$OUT/run.log"

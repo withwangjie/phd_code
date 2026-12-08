@@ -238,7 +238,7 @@ def section_external_and_robustness(ctx: ReportContext) -> List[str]:
     baseline_path=ctx.run_dir/"external_validation"/"structural_baselines"/"external_baseline_metrics.csv"
     if baseline_path.is_file():
         rows=_read_csv_rows(baseline_path)
-        lines.append("### 7.2 FASPR / standard clashscore baseline")
+        lines.append("### 7.2 FASPR / PyRosetta Active-only baselines and standard clashscore")
         lines.append("")
         lines.append("| Method | Rows | Targets | Mean RMSD | Mean χ1 recovery | Mean all-χ recovery | Mean contact F1 | Mean Phenix clashscore |")
         lines.append("|---|---:|---:|---:|---:|---:|---:|---:|")
@@ -255,14 +255,14 @@ def section_external_and_robustness(ctx: ReportContext) -> List[str]:
             )
         lines.append("")
         lines.append(
-            "- FASPR is run through the same Active-only packing scope as the internal methods: its "
+            "- FASPR and PyRosetta are evaluated unrelaxed and OpenMM-relaxed with the same Active-only packing scope as the internal methods: their "
             "backbone and non-Active side chains are restored from the perturbed input before scoring. "
-            "Phenix clashscore and the common structural evaluator are applied to FASPR and to the final "
+            "Phenix clashscore and the common structural evaluator are applied to FASPR, PyRosetta and to the final "
             "QAOA/SA/uniform/greedy structures on the same target/seed inputs; solver inference remains separate."
         )
         lines.append("")
     else:
-        lines.append("### 7.2 FASPR / standard clashscore baseline")
+        lines.append("### 7.2 FASPR / PyRosetta Active-only baselines and standard clashscore")
         lines.append("")
         lines.append("No completed external structural-baseline metrics were found for this run.")
         lines.append("")

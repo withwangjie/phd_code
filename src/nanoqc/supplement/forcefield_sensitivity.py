@@ -28,6 +28,8 @@ import os
 import time
 from pathlib import Path
 
+from nanoqc.common.device_errors import raise_if_resource_error
+
 import numpy as np
 import yaml
 
@@ -220,6 +222,7 @@ def main(argv=None) -> int:
         manifests = [m for m in manifests if m.parent.name.lower() in wanted]
     if not manifests:
         parser.error("No frozen validation recovery manifests")
+    failures = []
     started = time.time()
     if not args.compare_only:
         from nanoqc.pipeline.orchestrator_common import subprocess_environment
@@ -251,8 +254,13 @@ def main(argv=None) -> int:
                 for k, (name, destination, argv_, future) in enumerate(futures, 1):
                     try:
                         status = future.result() if future is not None else _run_recovery_on_device(argv_, workers[0])
+                        if status != 0:
+                            failures.append(dict(target=name, status=status))
                         print(f"[forcefield] {k}/{len(jobs)} {name} status={status} ({time.time()-started:.0f}s)", flush=True)
                     except Exception as exc:  # recorded, never hidden: the comparison shows the missing rows
+                        raise_if_resource_error(exc, stage_hint="forcefield sensitivity",
+                            record_path=output_dir(args.run_dir, "forcefield") / "device_resource_failure.json")
+                        failures.append(dict(target=name, error=f"{type(exc).__name__}: {exc}"))
                         print(f"[forcefield] {k}/{len(jobs)} {name} FAILED {type(exc).__name__}: {exc}", flush=True)
     rows, summary = compare(args.run_dir, args.arms, seeds,
                             targets={m.parent.name for m in manifests} if args.targets else None)
@@ -261,7 +269,7 @@ def main(argv=None) -> int:
     (out / "forcefield_summary.md").write_text(summary, encoding="utf-8")
     (out / "forcefield_settings.json").write_text(json.dumps(dict(
         arms=args.arms, seeds=seeds, gpu_devices=devices, workers_per_gpu=per_gpu,
-        manifests=len(manifests)), indent=2) + "\n", encoding="utf-8")
+        manifests=len(manifests), failures=failures), indent=2) + "\n", encoding="utf-8")
     print(f"[forcefield] done in {time.time()-started:.0f}s -> {out}", flush=True)
     return 0
 

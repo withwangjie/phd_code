@@ -18,9 +18,9 @@ SERVER_REPORT="${REPO_ROOT}/.runtime/server_resolution.json"
 if [ -n "${QP_RUN_ROOT:-}" ]; then
     RUN_ROOT="$QP_RUN_ROOT"
 elif [ -f "$SERVER_REPORT" ]; then
-    RUN_ROOT="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["run_root"])' "$SERVER_REPORT")"
+    RUN_ROOT="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["run_root"])' "$SERVER_REPORT")"
 else
-    RUN_ROOT="/data/quantum-protein/runs"
+    RUN_ROOT="/data/phd_code/runs"
 fi
 
 if [ -n "${1:-}" ]; then
@@ -59,7 +59,7 @@ if ls "${RUN_DIR}"/logs/*.cpu.csv "${RUN_DIR}"/logs/*.gpu.csv >/dev/null 2>&1; t
     echo ""
     echo "--- per-stage CPU/GPU utilization (target 80%) ---"
     PYTHONPATH="${REPO_ROOT}/src${PYTHONPATH:+:${PYTHONPATH}}" \
-        python -m nanoqc.common.stage_utilization "$RUN_DIR" --target 80 || true
+        python3 -m nanoqc.common.stage_utilization "$RUN_DIR" --target 80 || true
 fi
 
 echo ""

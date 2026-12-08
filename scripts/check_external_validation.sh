@@ -17,7 +17,12 @@ source "${SCRIPT_DIR}/third_party_warning_policy.sh"
 [ -f .venv/bin/activate ] && source .venv/bin/activate
 
 [ $# -ge 1 ] || { echo "usage: $0 <run directory or name>" >&2; exit 2; }
-RUN="$1"; [ -d "$RUN" ] || RUN="runs/$1"
+RUN_ROOT="${QP_RUN_ROOT:-}"
+if [ -z "$RUN_ROOT" ] && [ -f "${REPO_ROOT}/.runtime/server_resolution.json" ]; then
+    RUN_ROOT="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("run_root", ""))' "${REPO_ROOT}/.runtime/server_resolution.json")"
+fi
+RUN_ROOT="${RUN_ROOT:-/data/phd_code/runs}"
+RUN="$1"; [ -d "$RUN" ] || RUN="${RUN_ROOT}/$1"
 [ -f "$RUN/run_manifest.json" ] || { echo "not a run directory: $1" >&2; exit 2; }
 CFG="$RUN/provenance/resolved_runtime_config.yaml"
 [ -f "$CFG" ] || CFG="configs/full_experiment_config.yaml"

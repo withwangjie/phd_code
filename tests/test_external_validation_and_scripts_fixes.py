@@ -304,7 +304,12 @@ class ExternalValidationFixes(unittest.TestCase):
         sb_ast = tree("src/nanoqc/experiments/structure_benchmarks.py")
         rec_fn = next(n for n in sb_ast.body if isinstance(n, ast.FunctionDef)
                       and n.name == "_recovery_benchmark_main")
-        self.assertIn("force_field=args.structure_force_field", ast.unparse(rec_fn))
+        generator = next(n for n in ast.walk(rec_fn) if isinstance(n, ast.Assign)
+                         and any(isinstance(t, ast.Name) and t.id == "generator" for t in n.targets)
+                         and isinstance(n.value, ast.Call))
+        kw = {k.arg: ast.unparse(k.value) for k in generator.value.keywords}
+        self.assertEqual(kw["force_field"], "DEFAULT_STRUCTURE_FORCE_FIELD")
+        self.assertEqual(kw["build_candidates"], "args.perturbation_mode == 'chi1'")
 
         if importlib.util.find_spec("openmm") is not None:
             from nanoqc.qubo.allatom_qubo import AllAtomInterfaceQUBOBuilder
@@ -317,6 +322,170 @@ class ExternalValidationFixes(unittest.TestCase):
                 gen.write_structure(gen.base_positions, written, strip_hydrogens=True)
                 reloaded = AllAtomInterfaceQUBOBuilder(written, ["A:2"], build_candidates=False, seed=42)
                 self.assertTrue(np.allclose(rehyd_pos, reloaded.base_positions, atol=1e-12, rtol=0))
+
+
+    def test_switched_reference_fallback(self):
+        node = next(n for n in ast.walk(tree("src/nanoqc/qubo/allatom_qubo.py"))
+                    if isinstance(n, ast.FunctionDef) and n.name == "_site_switched_energy")
+        start = next(i for i, n in enumerate(node.body) if isinstance(n, ast.Assign)
+                     and any(isinstance(t, ast.Name) and t.id == "integrator" for t in n.targets))
+        # Execute the actual context/closure code with a switched system stub.
+        node.body = node.body[start:]
+        class Context:
+            def __init__(self, platform, value):
+                self.platform, self.value = platform, value
+                self.parameters = {}
+            def getPlatform(self):
+                return types.SimpleNamespace(getName=lambda: self.platform)
+            def setParameter(self, name, value):
+                self.parameters[name] = value
+            def setPositions(self, positions):
+                self.positions = positions.copy()
+            def getState(self, **kw):
+                return types.SimpleNamespace(getPotentialEnergy=lambda:
+                    types.SimpleNamespace(value_in_unit=lambda unit: self.value))
+        cpu, ref = Context("CPU", float("nan")), Context("Reference", 7.5)
+        make_ref = Mock(return_value=ref)
+        mm = types.SimpleNamespace(VerletIntegrator=lambda dt: object(), Context=make_ref,
+            Platform=types.SimpleNamespace(getPlatformByName=lambda name: name))
+        ns = {"Mapping": dict, "Optional": Optional, "Sequence": list, "self": None, "mm": mm, "system": object(),
+              "names": {0: "site_on_0", 1: "site_on_1"}, "math": math,
+              "_openmm_context": lambda *a: cpu}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), "<switched>", "exec"), ns)
+        b = types.SimpleNamespace(mm=mm, base_positions=np.zeros((2, 3)),
+            candidates=[dict(indices=[0], positions=np.ones((1, 3)))],
+            unit=types.SimpleNamespace(nanometer=1., kilocalories_per_mole=1.))
+        energy = ns[node.name](b)
+        self.assertEqual(energy({0: 0}), 7.5)
+        self.assertEqual(ref.parameters, {"site_on_0": 1., "site_on_1": 0.})
+        self.assertTrue(np.array_equal(ref.positions, cpu.positions))
+        energy({})
+        self.assertEqual(make_ref.call_count, 1)
+        self.assertEqual(ref.parameters["site_on_0"], 0.)
+        ref.value = float("inf")
+        with self.assertRaises(FloatingPointError):
+            energy({})
+
+    def test_relax_float32_disagreement(self):
+        path = "src/nanoqc/qubo/allatom_qubo.py"
+        ns = {"np": np, "Path": Path, "Any": Any, "math": math,
+              "topology_geometry_audit": lambda *a: {},
+              "relaxation_force_audit": lambda *a, **k: {},
+              "_ExactForces": lambda *a: types.SimpleNamespace(
+                  reference_evaluations=0)}
+        # Stop after the energy acceptance check to avoid unrelated force/file auditing.
+        node = next(n for n in ast.walk(tree(path)) if isinstance(n, ast.FunctionDef)
+                    and n.name == "relax_positions")
+        stop = next(i for i, n in enumerate(node.body) if isinstance(n, ast.Assign)
+                    and any(isinstance(t, ast.Name) and t.id == "audit_forces" for t in n.targets))
+        node.body = node.body[:stop] + [ast.Return(value=ast.Tuple(elts=[
+            ast.Name(id=n, ctx=ast.Load()) for n in ("before", "after", "before_components", "after_components")], ctx=ast.Load()))]
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])), path, "exec"), ns)
+        ref = Mock()
+        ref.getState.return_value.getPotentialEnergy.return_value.value_in_unit.return_value = 2.
+        b = types.SimpleNamespace(base_positions=np.zeros((1, 3)), movable={0}, topology=None,
+            context=types.SimpleNamespace(getPlatform=lambda: types.SimpleNamespace(getName=lambda: "CPU")),
+            energy=Mock(side_effect=[1., 1.01]), energy_components=lambda: {"group": 1.},
+            energy_force_groups={"group": 0}, _ensure_reference_context=Mock(return_value=ref),
+            write_structure=Mock(), unit=types.SimpleNamespace(nanometer=1., kilocalories_per_mole=1.))
+        with tempfile.TemporaryDirectory() as tmp:
+            result = ns["relax_positions"](b, b.base_positions, Path(tmp)/"out.cif", minimize_iterations=0)
+        self.assertEqual(result, (2., 2., {"group": 2.}, {"group": 2.}))
+        self.assertEqual(ref.setPositions.call_count, 2)
+        self.assertEqual(ref.setPositions.call_args.args[0].dtype, np.float64)
+        b.energy = Mock(side_effect=[1., 1.01])
+        ref.getState.return_value.getPotentialEnergy.return_value.value_in_unit.side_effect = [2., 2., 3., 3.]
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(ValueError, "Relaxation increased"):
+            ns["relax_positions"](b, b.base_positions, Path(tmp)/"out.cif", minimize_iterations=0)
+
+    def test_resource_and_cli_wiring(self):
+        ff = ast.unparse(tree("src/nanoqc/supplement/forcefield_sensitivity.py"))
+        self.assertIn("raise_if_resource_error(exc, stage_hint='forcefield sensitivity'", ff)
+        self.assertIn("failures=failures", ff)
+        pilot = tree("src/nanoqc/experiments/run_real_complex_pilot.py")
+        arg = next(n for n in ast.walk(pilot) if isinstance(n, ast.Call) and n.args
+                   and isinstance(n.args[0], ast.Constant) and n.args[0].value == "--loop-relax-iterations")
+        self.assertEqual(next(k.value.value for k in arg.keywords if k.arg == "default"), 0)
+        sb = tree("src/nanoqc/experiments/structure_benchmarks.py")
+        for name in ("_allatom_experiment_main", "_recovery_benchmark_main"):
+            fn = next(n for n in sb.body if isinstance(n, ast.FunctionDef) and n.name == name)
+            self.assertIn("if args.loop_relax_iterations != 0:", ast.unparse(fn))
+        for path, name, flag in (("stages_training.py", "stage_method_sensitivity", "--mixer-type"),
+                                 ("stages_structure.py", "stage_external_validation", "--relax-iterations")):
+            fn = next(n for n in ast.walk(tree("src/nanoqc/pipeline/"+path))
+                      if isinstance(n, ast.FunctionDef) and n.name == name)
+            self.assertIn(repr(flag), ast.unparse(fn))
+
+    def test_env_overrides_server_config(self):
+        ns = {"os": os, "Path": Path, "Any": Any}
+        for name in ("_resolve_data_root", "_resolve_run_root", "_resolve_tool"):
+            function("src/nanoqc/pipeline/resolve_server_config.py", name, ns)
+        resolver = types.SimpleNamespace(**ns)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,
+                {"QP_DATA_ROOT": tmp, "QP_RUN_ROOT": tmp, "QP_TEST_TOOL": "override"}):
+            server = {"paths": {"data_root": "configured", "run_root": "configured"},
+                      "tools": {"tool": "configured"}}
+            self.assertEqual(resolver._resolve_data_root(server), str(Path(tmp).resolve()))
+            self.assertEqual(resolver._resolve_run_root(server, tmp), str(Path(tmp).resolve()))
+            with patch.dict(ns, {"_find_existing": Mock(return_value="override")}):
+                find = ns["_find_existing"]
+                self.assertEqual(resolver._resolve_tool(server, "tool", "QP_TEST_TOOL", []), "override")
+                find.assert_called_once_with(["override"], executable=True)
+
+    def test_heavy_hex_distance_and_shell_guards(self):
+        source = tree("src/nanoqc/supplement/noise_simulation.py")
+        for n_qubits in (12, 18):
+            assignment = next(n for n in ast.walk(source) if isinstance(n, ast.Assign)
+                              and any(isinstance(t, ast.Name) and t.id == "d_hex" for t in n.targets))
+            guard = next(n for n in ast.walk(source) if isinstance(n, ast.If)
+                         and ast.unparse(n.test) == "d_hex % 2 == 0")
+            ns = {"math": math, "n_qubits": n_qubits}
+            exec(compile(ast.Module(body=[assignment, guard], type_ignores=[]), "<hex>", "exec"), ns)
+            self.assertGreaterEqual(ns["d_hex"], 3)
+            self.assertEqual(ns["d_hex"] % 2, 1)
+        plan = (ROOT/"scripts/run_natcomm_plan_b.sh").read_text()
+        for text in ('.run_full_experiment.lock', 'kill -0 "$PID"', 'sleep 2',
+                     '[ "$STATUS" = "completed" ]', '${RUN_DIR}/logs/',
+                     'ls -td "${RUN_ROOT}"/experiments_full_run_*', 'RUN_DIR="${RUN_ROOT}/$RUN_DIR"'):
+            self.assertIn(text, plan)
+        for path in (ROOT/"scripts").rglob("*.sh"):
+            self.assertNotIn(b"\r", path.read_bytes(), str(path))
+
+    def test_external_failures_do_not_drop_internal_methods(self):
+        ns = {"Path": Path, "raise_if_resource_error": Mock(),
+              "write_faspr_input": Mock(side_effect=RuntimeError("FASPR failed")),
+              "_run_pyrosetta_active_only": Mock(side_effect=RuntimeError("PyRosetta failed")),
+              "_relax_active_only_cif": Mock(side_effect=RuntimeError("relax failed")),
+              "evaluated_row": Mock(side_effect=lambda **kw: {"method": kw["method"]})}
+        worker = function("src/nanoqc/experiments/run_external_structure_baselines.py", "_external_case_worker", ns)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); seed_dir = root/"seed_42"; (seed_dir/"experiment").mkdir(parents=True)
+            for method in ("qaoa", "sa", "uniform", "greedy"):
+                (seed_dir/"experiment"/(method+"_relaxed.cif")).touch()
+            rows, failures = worker(("target", "42", str(seed_dir/"perturbed.cif"), "native.cif",
+                [], [], [], "faspr", None, str(root/"out"), 123, True, 1000, "amber14_a50", True))
+        self.assertEqual([r["method"] for r in rows], ["qaoa", "sa", "uniform", "greedy"])
+        self.assertEqual(len(failures), 4)
+        self.assertTrue(all(c.kwargs["timeout_seconds"] == 123 for c in ns["evaluated_row"].call_args_list))
+
+
+    def test_phenix_timeout_propagation(self):
+        path = "src/nanoqc/experiments/run_external_structure_baselines.py"
+        import re
+        ns = {"Path": Path, "re": re, "run_checked": Mock(return_value=
+              types.SimpleNamespace(stdout="clashscore = 1.5", stderr=""))}
+        fn = function(path, "phenix_clashscore", ns)
+        self.assertEqual(fn(Path("phenix"), Path("input.cif"), timeout=17), 1.5)
+        ns["run_checked"].assert_called_once_with(["phenix", "input.cif"], timeout=17)
+        ns = {"Path": Path, "evaluate_atomistic_prediction": Mock(return_value={
+            "sidechain_rmsd_angstrom": 0., "chi1_recovery_rate": 1., "fnat": 1., "num_severe_clashes": 0}),
+            "sha256": lambda p: "digest", "json": __import__("json"),
+            "phenix_clashscore": Mock(return_value=1.5)}
+        row = function(path, "evaluated_row", ns)
+        row(target="a", seed="42", method="qaoa", reference=Path("native.cif"),
+            prediction=Path("input.cif"), active=[], alignment=[], partners=[],
+            phenix_executable=Path("phenix"), timeout_seconds=17)
+        ns["phenix_clashscore"].assert_called_once_with(Path("phenix"), Path("input.cif"), timeout=17)
 
 
 if __name__ == "__main__":

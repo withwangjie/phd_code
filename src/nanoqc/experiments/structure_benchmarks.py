@@ -220,6 +220,8 @@ def _allatom_experiment_main(argv: Optional[Sequence[str]] = None) -> int:
              "Drives optimize_robust's CVaR/mean objective-evaluation draws WHILE searching -- distinct "
              "from both --optimize-seed (restart initialization) and --sample-seed (final output draw).")
     args=parser.parse_args(argv)
+    if args.loop_relax_iterations != 0:
+        parser.error("--loop-relax-iterations must be 0 for fixed-backbone experiments")
     if min(args.outputs,args.max_evals,args.sa_passes,args.qaoa_depth)<=0 or args.relax_iterations<0:
         parser.error("Invalid budgets")
     optimize_seed = args.optimize_seed if args.optimize_seed is not None else args.seed
@@ -495,6 +497,8 @@ def _recovery_benchmark_main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--parameter-scale",choices=("max_coefficient","feasible_iqr"),default="max_coefficient")
     parser.add_argument("--mixer-type",choices=("complete","strang","ring","trotter_ordered"),default="complete")
     args=parser.parse_args(argv)
+    if args.loop_relax_iterations != 0:
+        parser.error("--loop-relax-iterations must be 0 for fixed-backbone experiments")
     if len(args.seeds)!=len(set(args.seeds)) or min(args.seeds)<0:
         parser.error("Use unique nonnegative seeds")
     if args.optimize_seeds is not None and len(args.optimize_seeds)!=len(args.seeds):
@@ -529,20 +533,7 @@ def _recovery_benchmark_main(argv: Optional[Sequence[str]] = None) -> int:
             raise ValueError("Recovery provenance changed; use a new output directory")
         _ablation_atomic_json(record,provenance)
         rotamer_cfg=case.get("rotamer_model",{}) or {}
-        generator=AllAtomInterfaceQUBOBuilder(
-            native,case["active_residues"],
-            site_scores=case.get("active_site_scores"),seed=42,
-            rotamer_mode=rotamer_cfg.get("mode","dunbrack2010"),
-            rotamer_library_path=rotamer_cfg.get("library_path"),
-            rotamer_probability_floor=float(rotamer_cfg.get("probability_floor",1e-4)),
-            rotamer_sigma_offsets=rotamer_cfg.get("sigma_offsets",[-1.0,0.0,1.0]),
-            solvent_model=args.solvent_model,
-            force_field=args.structure_force_field)
-        _ablation_atomic_json(out/"native_preparation_audit.json",dict(
-            source=generator.input_quality,after_hydrogen_addition=generator.preparation_quality))
-        if not generator.input_quality["geometry_passed"]:
-            raise StructureQualityError("Native source has an extreme nonbonded overlap",
-                category="input_geometry",audit=generator.input_quality)
+        generator=None
         with (out/"recovery_metrics.csv").open("w",newline="",encoding="utf-8") as handle:
             writer=None
             for idx, seed in enumerate(args.seeds):
@@ -560,6 +551,22 @@ def _recovery_benchmark_main(argv: Optional[Sequence[str]] = None) -> int:
                         if not attempts_path.is_file() or _ablation_digest(attempts_path)!=saved.get("attempts_sha256"):
                             raise ValueError("Generated-input geometry ledger changed or missing")
                     else:
+                        if generator is None:
+                            generator=AllAtomInterfaceQUBOBuilder(
+                                native,case["active_residues"],
+                                site_scores=case.get("active_site_scores"),seed=42,
+                                rotamer_mode=rotamer_cfg.get("mode","dunbrack2010"),
+                                rotamer_library_path=rotamer_cfg.get("library_path"),
+                                rotamer_probability_floor=float(rotamer_cfg.get("probability_floor",1e-4)),
+                                rotamer_sigma_offsets=rotamer_cfg.get("sigma_offsets",[-1.0,0.0,1.0]),
+                                solvent_model=args.solvent_model,
+                                force_field=DEFAULT_STRUCTURE_FORCE_FIELD,
+                                build_candidates=args.perturbation_mode == "chi1")
+                            _ablation_atomic_json(out/"native_preparation_audit.json",dict(
+                                source=generator.input_quality,after_hydrogen_addition=generator.preparation_quality))
+                        if not generator.input_quality["geometry_passed"]:
+                            raise StructureQualityError("Native source has an extreme nonbonded overlap",
+                                category="input_geometry",audit=generator.input_quality)
                         try:
                             positions, angles, attempts = _qualified_perturbation(
                                 generator, seed, args.perturbation_mode,

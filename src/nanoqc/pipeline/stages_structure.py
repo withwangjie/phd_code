@@ -815,6 +815,7 @@ class StructureStagesMixin:
                     "--faspr",str(faspr),"--phenix-clashscore",str(phenix),
                     "--out-dir",str(out),
                     "--timeout-seconds",str(structural.get("timeout_seconds",1800)),
+                    "--relax-iterations", str(self.config["structure_experiment"].get("relax_iterations", 1000)),
                     "--expected-seeds",*[str(v) for v in self.config["structure_experiment"].get("seeds",[42,43,44,45,46])],
                 ]
                 rc,log=self._run_subprocess("external_structure_baselines",argv)
@@ -842,7 +843,7 @@ class StructureStagesMixin:
                         f"Methods: {', '.join(sorted(methods)) if methods else 'n/a'}",
                         f"Failures: {len(summary.get('failures',[]) or [])}",
                         "",
-                        "FASPR is a mature biological packing baseline; Phenix clashscore/common structural evaluation is applied consistently to external and internal structures.",
+                        "FASPR and PyRosetta are Active-only biological packing baselines (unrelaxed and OpenMM-relaxed); Phenix clashscore/common structural evaluation is applied consistently to external and internal structures.",
                     ])+"\n",encoding="utf-8")
                     if summary.get("failures"):
                         failures.append(

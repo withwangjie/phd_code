@@ -514,6 +514,7 @@ class TrainingStagesMixin:
                     "--qaoa-restarts",str(qprimary.get("restarts",4)),
                     "--cvar-alpha",str(alpha),"--eval-shots",str(shots),
                     "--parameter-scale",str(qprimary.get("parameter_scale","max_coefficient")),
+                    "--mixer-type", str(qprimary.get("mixer_type", "complete")),
                     "--sa-passes",str(qc.get("sa_passes",100)),
                     "--greedy-passes",str(qc.get("greedy_passes",50)),
                     "--energy-window",str(qc.get("energy_window",2.0)),

@@ -76,7 +76,7 @@ elif [ -f "${REPO_ROOT}/.venv/Scripts/activate" ] && [ -f "${REPO_ROOT}/.venv/Sc
     # shellcheck disable=SC1091
     source "${REPO_ROOT}/.venv/Scripts/activate"
 else
-    SHARED_VENV="/data/quantum-protein/.venv"
+    SHARED_VENV="/data/phd_code/.venv"
     activate_venv "$SHARED_VENV" "default shared environment" || {
         echo "[prepare_external_vhh] ERROR: no usable virtual environment found. Set QP_VENV, configure server_config.yaml:venv, or create ${REPO_ROOT}/.venv." >&2
         exit 1

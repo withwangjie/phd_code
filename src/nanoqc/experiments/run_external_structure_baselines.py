@@ -133,8 +133,8 @@ def run_checked(argv: list[str], *, timeout: int = 1800) -> subprocess.Completed
     return result
 
 
-def phenix_clashscore(executable: Path, structure: Path) -> float:
-    result=run_checked([str(executable),str(structure)])
+def phenix_clashscore(executable: Path, structure: Path, *, timeout: int = 1800) -> float:
+    result=run_checked([str(executable),str(structure)], timeout=timeout)
     text=result.stdout+"\n"+result.stderr
     patterns=[
         r"clashscore\s*=\s*([0-9]+(?:\.[0-9]+)?)",
@@ -150,7 +150,7 @@ def phenix_clashscore(executable: Path, structure: Path) -> float:
 def evaluated_row(
     *, target: str, seed: str, method: str, reference: Path, prediction: Path,
     active: list[str], alignment: list[str], partners: list[str],
-    phenix_executable: Path | None,
+    phenix_executable: Path | None, timeout_seconds: int = 1800,
 ) -> dict:
     metrics=evaluate_atomistic_prediction(
         reference,prediction,
@@ -170,7 +170,7 @@ def evaluated_row(
         prediction_sha256=sha256(prediction),
     )
     if phenix_executable is not None:
-        row["molprobity_clashscore"]=phenix_clashscore(phenix_executable,prediction)
+        row["molprobity_clashscore"]=phenix_clashscore(phenix_executable,prediction,timeout=timeout_seconds)
         row["phenix_executable_sha256"]=sha256(phenix_executable)
     return row
 
@@ -227,29 +227,30 @@ def _run_pyrosetta_active_only(
         pyrosetta.rosetta.numeric.random.rg().set_seed("mt19937", int(seed))
     # Write clean PDB with consecutive numbering for PyRosetta, mirroring FASPR order mapping
     tmp_pdb = destination_cif.with_suffix(".rosetta_in.pdb")
-    order = write_faspr_input(source_cif, tmp_pdb)
-    pose = pyrosetta.pose_from_pdb(str(tmp_pdb))
-    active_set = {str(r) for r in active_residues}
-    active_pose_idx = [
-        str(idx) for idx, label in enumerate(order, start=1)
-        if ":".join(label.split(":")[:2]) in active_set
-    ]
-    if len(active_pose_idx) != len(active_set):
-        raise ValueError(f"PyRosetta active mapping mismatch: {len(active_pose_idx)} vs {len(active_set)}")
-    selector = ResidueIndexSelector(",".join(active_pose_idx))
-    tf = TaskFactory()
-    tf.push_back(OperateOnResidueSubset(RestrictToRepackingRLT(), selector, False))
-    tf.push_back(OperateOnResidueSubset(PreventRepackingRLT(), selector, True))
-    sfxn = pyrosetta.get_fa_scorefxn()
-    mover = PackRotamersMover(sfxn)
-    mover.task_factory(tf)
-    mover.apply(pose)
     packed_pdb = destination_cif.with_suffix(".rosetta_out.pdb")
-    pose.dump_pdb(str(packed_pdb))
-    restrict_sidechain_packing(source_cif, packed_pdb, order, destination_cif, active_residues)
-    for tmp in (tmp_pdb, packed_pdb):
-        if tmp.exists():
-            tmp.unlink()
+    try:
+        order = write_faspr_input(source_cif, tmp_pdb)
+        pose = pyrosetta.pose_from_pdb(str(tmp_pdb))
+        active_set = {str(r) for r in active_residues}
+        active_pose_idx = [
+            str(idx) for idx, label in enumerate(order, start=1)
+            if ":".join(label.split(":")[:2]) in active_set
+        ]
+        if len(active_pose_idx) != len(active_set):
+            raise ValueError(f"PyRosetta active mapping mismatch: {len(active_pose_idx)} vs {len(active_set)}")
+        selector = ResidueIndexSelector(",".join(active_pose_idx))
+        tf = TaskFactory()
+        tf.push_back(OperateOnResidueSubset(RestrictToRepackingRLT(), selector, False))
+        tf.push_back(OperateOnResidueSubset(PreventRepackingRLT(), selector, True))
+        sfxn = pyrosetta.get_fa_scorefxn()
+        mover = PackRotamersMover(sfxn)
+        mover.task_factory(tf)
+        mover.apply(pose)
+        pose.dump_pdb(str(packed_pdb))
+        restrict_sidechain_packing(source_cif, packed_pdb, order, destination_cif, active_residues)
+    finally:
+        for tmp in (tmp_pdb, packed_pdb):
+            tmp.unlink(missing_ok=True)
 
 
 def _external_case_worker(task: tuple) -> tuple[list[dict], list[dict]]:
@@ -267,6 +268,8 @@ def _external_case_worker(task: tuple) -> tuple[list[dict], list[dict]]:
     seed_dir = perturbed.parent
     local_rows: list[dict] = []
     local_failures: list[dict] = []
+    active_only_prediction = out_case / "faspr_active_only.cif"
+    pyro_cif = out_case / "pyrosetta_active_only.cif"
     try:
         input_pdb = out_case / "faspr_input.pdb"
         prediction_pdb = out_case / "faspr_prediction.pdb"
@@ -277,7 +280,6 @@ def _external_case_worker(task: tuple) -> tuple[list[dict], list[dict]]:
         )
         if not prediction_pdb.is_file() or prediction_pdb.stat().st_size == 0:
             raise RuntimeError("FASPR did not produce a nonempty prediction")
-        active_only_prediction = out_case / "faspr_active_only.cif"
         restrict_sidechain_packing(
             perturbed, prediction_pdb, order, active_only_prediction, active
         )
@@ -285,13 +287,18 @@ def _external_case_worker(task: tuple) -> tuple[list[dict], list[dict]]:
             target=target, seed=seed, method="faspr_active_only",
             reference=native, prediction=active_only_prediction,
             active=active, alignment=alignment, partners=partners,
-            phenix_executable=phenix,
+            phenix_executable=phenix, timeout_seconds=timeout_seconds,
         )
         row["faspr_executable_sha256"] = sha256(faspr)
         row["packing_scope"] = "active_sidechains_only_unrelaxed"
         local_rows.append(row)
+    except Exception as exc:
+        raise_if_resource_error(exc, stage_hint="faspr_raw",
+            record_path=out_case.parent.parent / "device_resource_failure.json")
+        local_failures.append(dict(target=target, seed=seed, stage="faspr_raw", error=f"{type(exc).__name__}: {exc}"))
 
-        if relax_faspr:
+    if relax_faspr:
+        try:
             faspr_relaxed = out_case / "faspr_active_only_relaxed.cif"
             _relax_active_only_cif(
                 active_only_prediction, faspr_relaxed, active,
@@ -301,24 +308,33 @@ def _external_case_worker(task: tuple) -> tuple[list[dict], list[dict]]:
                 target=target, seed=seed, method="faspr_active_only_relaxed",
                 reference=native, prediction=faspr_relaxed,
                 active=active, alignment=alignment, partners=partners,
-                phenix_executable=phenix,
+                phenix_executable=phenix, timeout_seconds=timeout_seconds,
             )
             rrow["faspr_executable_sha256"] = sha256(faspr)
             rrow["packing_scope"] = f"active_sidechains_only_relaxed_{force_field}"
             local_rows.append(rrow)
+        except Exception as exc:
+            raise_if_resource_error(exc, stage_hint="faspr_relaxed",
+                record_path=out_case.parent.parent / "device_resource_failure.json")
+            local_failures.append(dict(target=target, seed=seed, stage="faspr_relaxed", error=f"{type(exc).__name__}: {exc}"))
 
-        if include_pyrosetta:
-            pyro_cif = out_case / "pyrosetta_active_only.cif"
+    if include_pyrosetta:
+        try:
             _run_pyrosetta_active_only(perturbed, pyro_cif, active, seed=int(seed))
             prow = evaluated_row(
                 target=target, seed=seed, method="pyrosetta_active_only",
                 reference=native, prediction=pyro_cif,
                 active=active, alignment=alignment, partners=partners,
-                phenix_executable=phenix,
+                phenix_executable=phenix, timeout_seconds=timeout_seconds,
             )
             prow["packing_scope"] = "active_sidechains_only_pyrosetta_unrelaxed"
             local_rows.append(prow)
-            if relax_faspr:
+        except Exception as exc:
+            raise_if_resource_error(exc, stage_hint="pyrosetta_raw",
+                record_path=out_case.parent.parent / "device_resource_failure.json")
+            local_failures.append(dict(target=target, seed=seed, stage="pyrosetta_raw", error=f"{type(exc).__name__}: {exc}"))
+        if relax_faspr:
+            try:
                 pyro_relaxed = out_case / "pyrosetta_active_only_relaxed.cif"
                 _relax_active_only_cif(
                     pyro_cif, pyro_relaxed, active,
@@ -328,13 +344,18 @@ def _external_case_worker(task: tuple) -> tuple[list[dict], list[dict]]:
                     target=target, seed=seed, method="pyrosetta_active_only_relaxed",
                     reference=native, prediction=pyro_relaxed,
                     active=active, alignment=alignment, partners=partners,
-                    phenix_executable=phenix,
+                    phenix_executable=phenix, timeout_seconds=timeout_seconds,
                 )
                 prrow["packing_scope"] = f"active_sidechains_only_pyrosetta_relaxed_{force_field}"
                 local_rows.append(prrow)
+            except Exception as exc:
+                raise_if_resource_error(exc, stage_hint="pyrosetta_relaxed",
+                    record_path=out_case.parent.parent / "device_resource_failure.json")
+                local_failures.append(dict(target=target, seed=seed, stage="pyrosetta_relaxed", error=f"{type(exc).__name__}: {exc}"))
 
-        experiment_dir = seed_dir / "experiment"
-        for internal_method in ("qaoa", "sa", "uniform", "greedy"):
+    experiment_dir = seed_dir / "experiment"
+    for internal_method in ("qaoa", "sa", "uniform", "greedy"):
+        try:
             internal = experiment_dir / f"{internal_method}_relaxed.cif"
             if not internal.is_file():
                 raise RuntimeError(
@@ -344,12 +365,12 @@ def _external_case_worker(task: tuple) -> tuple[list[dict], list[dict]]:
                 target=target, seed=seed, method=internal_method,
                 reference=native, prediction=internal,
                 active=active, alignment=alignment, partners=partners,
-                phenix_executable=phenix,
+                phenix_executable=phenix, timeout_seconds=timeout_seconds,
             ))
-    except Exception as exc:
-        raise_if_resource_error(exc, stage_hint="external structure baseline",
-                                record_path=out_case.parent.parent / "device_resource_failure.json")
-        local_failures.append(dict(target=target, seed=seed, error=f"{type(exc).__name__}: {exc}"))
+        except Exception as exc:
+            raise_if_resource_error(exc, stage_hint=internal_method,
+                record_path=out_case.parent.parent / "device_resource_failure.json")
+            local_failures.append(dict(target=target, seed=seed, stage=internal_method, error=f"{type(exc).__name__}: {exc}"))
     return local_rows, local_failures
 
 

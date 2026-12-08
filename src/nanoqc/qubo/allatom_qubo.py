@@ -1132,6 +1132,7 @@ class AllAtomInterfaceQUBOBuilder:
                 ))
                 retained_groups[site]=chosen
                 retained_old_indices.extend(chosen)
+            del switched_raw
             old_candidates=self.candidates
             old_to_new={old:new for new,old in enumerate(retained_old_indices)}
             self.candidates=[old_candidates[old] for old in retained_old_indices]
@@ -1335,9 +1336,15 @@ class AllAtomInterfaceQUBOBuilder:
                 continue
             force.setExceptionParameters(k, i, j, 0.0 * e ** 2, sigma, 0.0 * kj)
             force.addExceptionParameterOffset(names[sites.pop()], k, qq, 0.0, eps)
-        context = _openmm_context(mm, system, mm.VerletIntegrator(0.001))
+        integrator = self.mm.VerletIntegrator(0.001)
+        context = _openmm_context(mm, system, integrator)
+        ref_context = None
+        ref_integrator = None
 
         def energy(present: Mapping[int, int]) -> float:
+            nonlocal ref_context, ref_integrator
+            # Keep the integrator alive with its context.
+            _ = integrator
             positions = self.base_positions.copy()
             for site, variable in present.items():
                 candidate = self.candidates[int(variable)]
@@ -1347,6 +1354,16 @@ class AllAtomInterfaceQUBOBuilder:
             context.setPositions(positions * self.unit.nanometer)
             value = float(context.getState(getEnergy=True).getPotentialEnergy()
                           .value_in_unit(self.unit.kilocalories_per_mole))
+            if context.getPlatform().getName() != "Reference" and not math.isfinite(value):
+                if ref_context is None:
+                    ref_integrator = self.mm.VerletIntegrator(0.001)
+                    ref_context = self.mm.Context(
+                        system, ref_integrator, self.mm.Platform.getPlatformByName("Reference"))
+                for site, name in names.items():
+                    ref_context.setParameter(name, 1.0 if site in present else 0.0)
+                ref_context.setPositions(positions * self.unit.nanometer)
+                value = float(ref_context.getState(getEnergy=True).getPotentialEnergy()
+                              .value_in_unit(self.unit.kilocalories_per_mole))
             if not math.isfinite(value):
                 raise FloatingPointError("Nonfinite site-switched all-atom energy")
             return value
@@ -1462,6 +1479,7 @@ class AllAtomInterfaceQUBOBuilder:
                     present[int(site)]=options[0]
             x=np.zeros(count); x[list(present.values())]=1
             check(switched(present),baseline+singles@x+x@pairs@x)
+        del switched
         rms_error=float(math.sqrt(sum(squared_errors)/len(squared_errors)))
         offset=baseline+penalty*len(self.site_to_variables)
         h,j,ising_offset=qubo_to_ising(q,offset)
@@ -1670,6 +1688,7 @@ class AllAtomInterfaceQUBOBuilder:
         frozen=sorted(set(range(len(positions)))-self.movable)
         if not np.allclose(positions[frozen],self.base_positions[frozen],atol=1e-10,rtol=0):
             raise ValueError("Input changed frozen/background atoms")
+        input_positions=positions.copy()
         before=self.energy(positions)
         before_components=self.energy_components()
         before_quality=topology_geometry_audit(self.topology,positions)
@@ -1695,6 +1714,20 @@ class AllAtomInterfaceQUBOBuilder:
             raise AssertionError("Frozen atoms moved during relaxation")
         after=self.energy(positions)
         after_components=self.energy_components()
+        if self.context.getPlatform().getName() != "Reference" and after > before + 1e-4:
+            reference = self._ensure_reference_context()
+            def reference_energy_and_components(coords):
+                reference.setPositions(np.asarray(coords, dtype=np.float64) * self.unit.nanometer)
+                energy = float(reference.getState(getEnergy=True).getPotentialEnergy()
+                               .value_in_unit(self.unit.kilocalories_per_mole))
+                components = {name: float(reference.getState(getEnergy=True, groups={group})
+                    .getPotentialEnergy().value_in_unit(self.unit.kilocalories_per_mole))
+                    for name, group in self.energy_force_groups.items()}
+                if not math.isfinite(energy) or any(not math.isfinite(v) for v in components.values()):
+                    raise FloatingPointError("Nonfinite Reference relaxation energy")
+                return energy, components
+            before, before_components = reference_energy_and_components(input_positions)
+            after, after_components = reference_energy_and_components(positions)
         if after>before+1e-4: raise ValueError("Relaxation increased potential energy")
         self.write_structure(positions,destination)
         audit_forces=_ExactForces(self.context,self.movable,getattr(self,"nonbonded_tables",None))

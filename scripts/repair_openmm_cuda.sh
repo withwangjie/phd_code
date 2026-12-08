@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install CUDA extra in the EXISTING server venv. No training or trial runs.
 set -euo pipefail
-VENV="${1:-/data/quantum-protein/.venv}"
+VENV="${1:-/data/phd_code/.venv}"
 PYTHON="$VENV/bin/python"
 [[ -x "$PYTHON" ]] || { echo "Missing venv interpreter: $PYTHON" >&2; exit 1; }
 command -v nvidia-smi >/dev/null || { echo "NVIDIA driver utility missing; repair the host driver first." >&2; exit 1; }

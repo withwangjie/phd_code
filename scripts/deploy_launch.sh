@@ -29,13 +29,13 @@ fail() { echo "[deploy_launch] ERROR: $*" >&2; exit 1; }
 # ...) are assumed to already be installed in a shared venv at this fixed
 # server path from this project's earlier setup (the same one the formal
 # validation instructions this session referenced with
-# `source /data/quantum-protein/.venv/bin/activate`). This deployment never
+# `source /data/phd_code/.venv/bin/activate`). This deployment never
 # runs `pip install` itself -- if that environment is missing or was moved,
 # fix SHARED_VENV below (or pass --venv <path>) and re-run, rather than
 # letting run_full_experiment.sh silently fall back to a bare `python3`
 # that is very likely missing this project's dependencies.
 # ---------------------------------------------------------------------------
-SHARED_VENV="${QP_VENV:-/data/quantum-protein/.venv}"
+SHARED_VENV="${QP_VENV:-/data/phd_code/.venv}"
 PREFER_SHARED=0
 [ -n "${QP_VENV:-}" ] && PREFER_SHARED=1
 VENV_FROM_CLI=0

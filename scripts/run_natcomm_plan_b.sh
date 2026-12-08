@@ -79,6 +79,11 @@ fi
 
 
 WORKERS="$(python -c 'import os; print(min(64, max(1, (os.cpu_count() or 8) - 8)))')"
+RUN_ROOT="${QP_RUN_ROOT:-}"
+if [ -z "$RUN_ROOT" ] && [ -f "${REPO_ROOT}/.runtime/server_resolution.json" ]; then
+    RUN_ROOT="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("run_root", ""))' "${REPO_ROOT}/.runtime/server_resolution.json")"
+fi
+RUN_ROOT="${RUN_ROOT:-/data/phd_code/runs}"
 RUN_DIR=""
 FULL_LAUNCH=0
 
@@ -100,16 +105,24 @@ log() { echo "[natcomm_plan_b $(date -u +%Y-%m-%dT%H:%M:%SZ)] $*"; }
 if [ "$FULL_LAUNCH" -eq 1 ]; then
     log "Launching Phase 1: Full core pipeline (complete XY mixer + H1/H2/H3/H4 fixes)..."
     ./scripts/run_full_experiment.sh
-    RUN_DIR="$(ls -td /data/phd_code/runs/experiments_full_run_* 2>/dev/null | head -1 || true)"
+    RUN_DIR="$(ls -td "${RUN_ROOT}"/experiments_full_run_* 2>/dev/null | head -1 || true)"
     [ -n "$RUN_DIR" ] || { echo "ERROR: Could not locate launched run directory." >&2; exit 1; }
     log "Waiting for core pipeline completion in ${RUN_DIR}..."
     while [ ! -f "${RUN_DIR}/RUN_SUMMARY.json" ]; do
+        PID="$(cat "${REPO_ROOT}/.run_full_experiment.lock" 2>/dev/null || true)"
+        if [ -z "$PID" ] || ! kill -0 "$PID" 2>/dev/null; then
+            sleep 2
+            [ -f "${RUN_DIR}/RUN_SUMMARY.json" ] || fail "Core pipeline exited without RUN_SUMMARY.json; inspect ${RUN_DIR}/logs/"
+            break
+        fi
         sleep 60
     done
+    STATUS="$(python -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status", ""))' "${RUN_DIR}/RUN_SUMMARY.json")"
+    [ "$STATUS" = "completed" ] || fail "Core pipeline status is ${STATUS}; inspect ${RUN_DIR}/logs/"
 fi
 
 [ -n "$RUN_DIR" ] || { echo "ERROR: Provide --run-dir <path> or --full-launch." >&2; exit 2; }
-[ -d "$RUN_DIR" ] || RUN_DIR="runs/$RUN_DIR"
+[ -d "$RUN_DIR" ] || RUN_DIR="${RUN_ROOT}/$RUN_DIR"
 [ -f "${RUN_DIR}/run_manifest.json" ] || { echo "ERROR: Not a valid run directory: ${RUN_DIR}" >&2; exit 2; }
 
 OUT="${RUN_DIR}/analysis/plan_b"
@@ -143,4 +156,4 @@ python -m nanoqc.supplement.forcefield_sensitivity \
     --run-dir "$RUN_DIR" --arms amber14_a50 charmm36 amber14_unshielded \
     2>&1 | tee -a "$OUT/plan_b.log"
 
-log "Plan B Nature Communications suite completed -> ${OUT}"
+log "Plan B Nature Communications suite completed; results written under ${RUN_DIR}/analysis/a64; log at ${OUT}/plan_b.log"

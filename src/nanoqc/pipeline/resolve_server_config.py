@@ -101,7 +101,7 @@ def _resolve_venv(server: dict[str,Any]) -> str:
         return str(p)
     candidates=[
         REPO_ROOT/".venv",
-        "/data/quantum-protein/.venv",
+        "/data/phd_code/.venv",
     ]
     for raw_candidate in candidates:
         if not raw_candidate:
@@ -115,34 +115,42 @@ def _resolve_venv(server: dict[str,Any]) -> str:
     )
 
 def _resolve_data_root(server: dict[str,Any]) -> str:
+    env=os.environ.get("QP_DATA_ROOT")
+    if env:
+        return str(Path(env).expanduser().resolve())
     raw=(server.get("paths") or {}).get("data_root","auto")
     if raw!="auto":
         return str(Path(str(raw)).expanduser().resolve())
-    env=os.environ.get("QP_DATA_ROOT")
-    candidates=[env, "/data/quantum-protein/data", REPO_ROOT/"data"]
+    candidates=["/data/phd_code/data", REPO_ROOT/"data"]
     found=_find_existing([p for p in candidates if p])
     if not found:
         raise SystemExit("Unable to resolve data_root. Set QP_DATA_ROOT or server_config.yaml paths.data_root.")
     return found
 
 def _resolve_run_root(server: dict[str,Any], data_root: str) -> str:
-    raw=(server.get("paths") or {}).get("run_root","auto")
-    if raw!="auto":
-        return str(Path(str(raw)).expanduser().resolve())
     env=os.environ.get("QP_RUN_ROOT")
     if env:
         return str(Path(env).expanduser().resolve())
+    raw=(server.get("paths") or {}).get("run_root","auto")
+    if raw!="auto":
+        return str(Path(str(raw)).expanduser().resolve())
     data_parent=Path(data_root).resolve().parent
     return str((data_parent/"runs").resolve())
 
 def _resolve_tool(server: dict[str,Any], key: str, env_name: str, common: list[str]) -> str|None:
+    env=os.environ.get(env_name)
+    if env:
+        found=_find_existing([env],executable=True)
+        if not found:
+            raise SystemExit(f"{env_name} executable not found/executable: {env}")
+        return found
     raw=(server.get("tools") or {}).get(key,"auto")
     if raw!="auto":
         found=_find_existing([str(raw)],executable=True)
         if not found:
             raise SystemExit(f"Configured executable not found/executable for {key}: {raw}")
         return found
-    candidates=[os.environ.get(env_name), key.replace("_executable",""), *common]
+    candidates=[key.replace("_executable",""), *common]
     return _find_existing([p for p in candidates if p],executable=True)
 
 def _choose_ddp_ranks(gpus: int, target_global_batch: int, max_gpus: int) -> int:

@@ -358,7 +358,9 @@ def estimate_compiled_gate_counts(case: dict, sampler) -> dict:
             for u, v in mixer_edges:
                 qc.rxx(0.1, u, v)
                 qc.ryy(0.1, u, v)
-        d_hex = max(2, int(math.ceil(math.sqrt(n_qubits / 2.0))) + 1)
+        d_hex = max(3, int(math.ceil(math.sqrt(n_qubits / 2.0))) + 1)
+        if d_hex % 2 == 0:
+            d_hex += 1
         cmap = CouplingMap.from_heavy_hex(d_hex)
         if cmap.size() >= n_qubits:
             tqc = transpile(

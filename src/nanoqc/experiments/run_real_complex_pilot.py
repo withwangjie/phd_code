@@ -263,7 +263,7 @@ def main(argv=None) -> int:
         help="With --prepare-only, freeze target membership without selecting Active residues. "
              "Requires only that at least --sites VHH residues are independently Dunbrack/Amber-compatible.")
     parser.add_argument("--eval-shots",type=int,choices=(200,500,1000))
-    parser.add_argument("--loop-relax-iterations",type=int,default=100)
+    parser.add_argument("--loop-relax-iterations",type=int,default=0)
     parser.add_argument("--pruning",choices=('egnn','contact','distance','cdr','random'),default='egnn')
     parser.add_argument("--pdb-id",type=str)
     parser.add_argument("--pdb-allowlist-file",type=Path,default=None,
