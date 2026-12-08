@@ -536,7 +536,8 @@ def _recovery_benchmark_main(argv: Optional[Sequence[str]] = None) -> int:
             rotamer_library_path=rotamer_cfg.get("library_path"),
             rotamer_probability_floor=float(rotamer_cfg.get("probability_floor",1e-4)),
             rotamer_sigma_offsets=rotamer_cfg.get("sigma_offsets",[-1.0,0.0,1.0]),
-            solvent_model=args.solvent_model)
+            solvent_model=args.solvent_model,
+            force_field=args.structure_force_field)
         _ablation_atomic_json(out/"native_preparation_audit.json",dict(
             source=generator.input_quality,after_hydrogen_addition=generator.preparation_quality))
         if not generator.input_quality["geometry_passed"]:

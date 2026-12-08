@@ -1546,11 +1546,17 @@ class AllAtomInterfaceQUBOBuilder:
         structure.make_mmcif_document().write_file(str(destination))
 
     def rehydrogenated_geometry(self, positions: np.ndarray, *, seed: int) -> tuple[Any, np.ndarray]:
-        """Apply the exact strip-hydrogens + Modeller.addHydrogens round-trip used on load."""
+        """Apply the exact disk mmCIF write(strip_hydrogens=True) + PDBxFile + addHydrogens round-trip."""
         import random
-        modeller = self.app.Modeller(
-            self.topology, np.asarray(positions, dtype=float) * self.unit.nanometer
-        )
+        import tempfile
+
+        coords = np.asarray(positions, dtype=float)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_cif = Path(tmp_dir) / "rehyd_roundtrip.cif"
+            self.write_structure(coords, tmp_cif, strip_hydrogens=True)
+            with tmp_cif.open("rt") as handle:
+                parsed = self.app.PDBxFile(handle)
+        modeller = self.app.Modeller(parsed.topology, parsed.positions)
         modeller.delete([
             a for a in modeller.topology.atoms()
             if a.element is not None and a.element.symbol.upper() == "H"

@@ -290,6 +290,34 @@ class ExternalValidationFixes(unittest.TestCase):
         comps = b.energy_components()
         self.assertEqual(comps, {"0:NonbondedForce": -42.5})
 
+    def test_rehydrogenated_geometry_uses_disk_cif_roundtrip(self):
+        src_ast = tree("src/nanoqc/qubo/allatom_qubo.py")
+        cls_node = next(n for n in src_ast.body if isinstance(n, ast.ClassDef)
+                        and n.name == "AllAtomInterfaceQUBOBuilder")
+        fn = next(n for n in cls_node.body if isinstance(n, ast.FunctionDef)
+                  and n.name == "rehydrogenated_geometry")
+        body_src = ast.unparse(fn)
+        self.assertIn("write_structure", body_src)
+        self.assertIn("strip_hydrogens=True", body_src)
+        self.assertIn("PDBxFile", body_src)
+
+        sb_ast = tree("src/nanoqc/experiments/structure_benchmarks.py")
+        rec_fn = next(n for n in sb_ast.body if isinstance(n, ast.FunctionDef)
+                      and n.name == "_recovery_benchmark_main")
+        self.assertIn("force_field=args.structure_force_field", ast.unparse(rec_fn))
+
+        if importlib.util.find_spec("openmm") is not None:
+            from nanoqc.qubo.allatom_qubo import AllAtomInterfaceQUBOBuilder
+            with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"QP_OPENMM_PLATFORM": "Reference"}):
+                source = Path(tmp) / "protein.pdb"
+                source.write_text(_CLEAN_GLY_LYS_GLY_PDB, encoding="utf-8")
+                gen = AllAtomInterfaceQUBOBuilder(source, ["A:2"], build_candidates=False, seed=42)
+                _, rehyd_pos = gen.rehydrogenated_geometry(gen.base_positions, seed=42)
+                written = Path(tmp) / "written.cif"
+                gen.write_structure(gen.base_positions, written, strip_hydrogens=True)
+                reloaded = AllAtomInterfaceQUBOBuilder(written, ["A:2"], build_candidates=False, seed=42)
+                self.assertTrue(np.allclose(rehyd_pos, reloaded.base_positions, atol=1e-12, rtol=0))
+
 
 if __name__ == "__main__":
     unittest.main()
