@@ -4,15 +4,13 @@ from __future__ import annotations
 import argparse
 import csv
 import gc
-import math
 import multiprocessing as mp
 import os
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 import numpy as np
-import pennylane as qml
 import torch
 from nanoqc.common.device_errors import raise_if_resource_error
 from nanoqc.data.safe_graph_load import load_graph

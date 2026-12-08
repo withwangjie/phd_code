@@ -13,8 +13,6 @@ from pathlib import Path
 import numpy as np
 from nanoqc.common.device_errors import raise_if_resource_error
 from nanoqc.common.repo_io import sha256_file as sha256
-from nanoqc.data.safe_graph_load import load_graph
-from nanoqc.qubo.subgraph_to_qubo import read_atomistic_structure
 
 
 def _manifest_graph_path(root: Path, relative: object) -> Path:

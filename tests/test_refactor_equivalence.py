@@ -8,7 +8,6 @@ manifests and reported statistics.
 """
 from __future__ import annotations
 
-import ast
 import functools
 import hashlib
 import itertools

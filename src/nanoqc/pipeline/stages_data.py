@@ -8,7 +8,6 @@ the run-local Foldseek pair table and the frozen-holdout verification it uses.
 from __future__ import annotations
 
 import json
-import math
 import os
 import platform
 import shutil
@@ -16,19 +15,16 @@ import sys
 from pathlib import Path
 from typing import Any, List
 
-from nanoqc.common.seed_streams import derive_streams
 from nanoqc.common.repo_io import sha256_file as sha256_of, repo_path, module_name, iter_jsonl
 from nanoqc.pipeline.orchestrator_common import (
     ORCHESTRATED_SCRIPTS,
     StageResult,
     atomic_write_json,
-    cluster_adequacy,
     git_commit_hash,
     package_versions,
     resolve_path,
     utc_timestamp,
 )
-from nanoqc.pipeline.run_records import save_derived_child
 
 
 from nanoqc.pipeline.stages_queue_freeze import QueueFreezeStageMixin  # noqa: E402

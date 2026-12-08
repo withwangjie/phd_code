@@ -3,7 +3,10 @@ name: syntax-smoke
 on:
   push:
     branches:
-      - claude/blissful-heisenberg-3n2jf3
+      - natcomm-plan-b
+  pull_request:
+    branches:
+      - natcomm-plan-b
   workflow_dispatch:
 
 jobs:
@@ -25,5 +28,6 @@ jobs:
           bash -n scripts/prepare_external_vhh.sh
           bash -n scripts/check_status.sh
           bash -n scripts/repair_openmm_cuda.sh
+          bash -n scripts/third_party_warning_policy.sh
       - name: Python syntax
         run: python -m compileall -q src/nanoqc tests

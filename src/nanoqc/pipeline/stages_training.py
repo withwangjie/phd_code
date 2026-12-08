@@ -5,13 +5,12 @@ from __future__ import annotations
 import concurrent.futures
 import csv
 import json
-import math
 from pathlib import Path
 from types import SimpleNamespace
-from typing import List, Optional
+from typing import List
 
 from nanoqc.common.seed_streams import derive_streams, derive_child_seed
-from nanoqc.common.repo_io import sha256_file as sha256_of, module_name
+from nanoqc.common.repo_io import module_name
 from nanoqc.pipeline.orchestrator_common import (
     StageResult,
     atomic_write_json,

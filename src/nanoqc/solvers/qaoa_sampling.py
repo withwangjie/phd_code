@@ -5,17 +5,21 @@ mixin); they were split out of qaoa_interface_sampler.py unchanged.
 """
 from __future__ import annotations
 
-import itertools
 import math
-import time
 from collections import Counter
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Mapping, Optional, Sequence, Tuple
 import numpy as np
 try:
     import pennylane as qml
 except ModuleNotFoundError:  # pragma: no cover - optional for subspace-only execution
     qml = None  # type: ignore[assignment]
-from nanoqc.solvers.qaoa_results import AnnealingResult, BitString, GROUND_ENERGY_TOLERANCE, GroundStateResult, OptimizationResult, QuantumSampleResult
+from nanoqc.solvers.qaoa_results import (
+    BitString,
+    GROUND_ENERGY_TOLERANCE,
+    GroundStateResult,
+    OptimizationResult,
+    QuantumSampleResult,
+)
 from nanoqc.solvers.qaoa_classical_baselines import QAOAClassicalBaselinesMixin
 
 

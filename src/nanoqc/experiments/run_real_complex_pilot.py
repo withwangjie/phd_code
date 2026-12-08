@@ -6,33 +6,25 @@ The original benchmark driver remains the solver/evaluation implementation.
 from __future__ import annotations
 
 import argparse
-from collections import Counter
 import concurrent.futures
 import contextlib
 import csv
 import json
-import os
 import random
 import sys
-import multiprocessing as mp
 from pathlib import Path
-import traceback
-import time
 
 if __name__ in ("__main__", "__mp_main__"):
     sys.modules.setdefault("nanoqc.experiments.run_real_complex_pilot", sys.modules[__name__])
 
-import numpy as np
-import torch
 from tqdm import tqdm
 
 from nanoqc.reporting.generate_figure1_pymol_script import extract_source
 from nanoqc.qubo.subgraph_to_qubo import AllAtomInterfaceQUBOBuilder, rotamer_source_metadata
-from nanoqc.common.seed_streams import derive_streams, derive_child_seed, save_stream_map, DEFAULT_MASTER_SEED
-from nanoqc.data.sequence_identity import nw_identity, length_coverage, partner_roles_anchored
+from nanoqc.common.seed_streams import derive_streams, save_stream_map, DEFAULT_MASTER_SEED
+from nanoqc.data.sequence_identity import partner_roles_anchored
 from nanoqc.data.safe_graph_load import load_graph
-from nanoqc.structure.physical_quality import StructureQualityError
-from nanoqc.common.device_errors import DeviceResourceError, as_resource_error, is_resource_error, raise_if_resource_error
+from nanoqc.common.device_errors import raise_if_resource_error
 from nanoqc.experiments.real_complex_preparation import complete_terminal_oxygen, prepare
 
 from nanoqc.experiments.real_complex_pilot_helpers import (  # noqa: E402,F401

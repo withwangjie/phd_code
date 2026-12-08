@@ -1,7 +1,6 @@
 """Energy-calibration stage mixin for TrainingStagesMixin."""
 from __future__ import annotations
 
-import concurrent.futures
 import json
 import math
 from pathlib import Path
@@ -11,8 +10,6 @@ from nanoqc.common.seed_streams import derive_child_seed, derive_streams
 from nanoqc.pipeline.orchestrator_common import (
     StageResult,
     atomic_write_json,
-    calibration_solver_args,
-    quantum_primary,
     resolve_path,
     utc_timestamp,
 )

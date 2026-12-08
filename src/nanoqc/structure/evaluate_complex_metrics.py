@@ -117,26 +117,15 @@ Defensive conventions
 
 from __future__ import annotations
 
-import argparse
-import csv
 import json
 import math
 import sys
-from pathlib import Path
 
 if __name__ in ("__main__", "__mp_main__"):
     sys.modules.setdefault("nanoqc.structure.evaluate_complex_metrics", sys.modules[__name__])
 
 import numpy as np
-from typing import (
-    Any,
-    Dict,
-    List,
-    Mapping,
-    Optional,
-    Sequence,
-    Tuple,
-)
+from typing import Any, Dict, Optional, Sequence
 
 
 from nanoqc.structure.residue_tables import BACKBONE_ATOMS

@@ -18,9 +18,7 @@ from __future__ import annotations
 from nanoqc.common.device_errors import raise_if_resource_error
 
 import argparse
-import csv
 import concurrent.futures
-import gc
 import math
 import multiprocessing as mp
 import os
@@ -31,18 +29,15 @@ import hashlib
 from datetime import datetime
 from pathlib import Path
 from statistics import mean, median, stdev
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Iterable, List, Mapping, Sequence, Tuple
 import numpy as np
 import pennylane as qml
 import torch
-from nanoqc.data.safe_graph_load import load_graph
 from tqdm.auto import tqdm
-from nanoqc.model.model_egnn_pruning import EGNNInterfaceScorer, extract_top_interface_subgraph
-from nanoqc.model.model_egnn_pruning import (  # re-exported: historical import location
-    ModelLoadInfo, _clean_error_message, load_interface_scorer,
+from nanoqc.model.model_egnn_pruning import (
+    ModelLoadInfo,
+    load_interface_scorer,
 )
-from nanoqc.solvers.qaoa_interface_sampler import XYMixerQAOASampler
-from nanoqc.qubo.subgraph_to_qubo import InterfaceQUBOBuilder
 from nanoqc.common.repo_io import repo_path
 from nanoqc.experiments.benchmark_common import SHARED_HELPER_MODULES
 

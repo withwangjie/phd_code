@@ -11,9 +11,7 @@ removes arbitrary per-complex absolute energy offsets before cross-complex fit.
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
 import csv
-import itertools
 import json
 import os
 import subprocess

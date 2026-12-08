@@ -24,14 +24,13 @@ if __name__ in ("__main__", "__mp_main__"):
 from nanoqc.common.device_errors import raise_if_resource_error
 from nanoqc.data.safe_graph_load import load_checkpoint_safe
 
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional, Tuple, Union
+from typing import Any, Dict, Mapping, Tuple
 import math
 import warnings
 
 import torch
-from torch import Tensor, nn
+from torch import nn
 from torch_geometric.data import Data
 
 from nanoqc.model.egnn_layers import (  # noqa: E402,F401

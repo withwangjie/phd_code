@@ -8,10 +8,8 @@ import numpy as np
 import torch
 from torch_geometric.data import Data
 from nanoqc.qubo.allatom_openmm_forces import (
-    DEFAULT_STRUCTURE_FORCE_FIELD,
     POLAR_HYDROGEN_EPSILON_KJ_MOL,
     POLAR_HYDROGEN_SIGMA_NM,
-    STRUCTURE_FORCE_FIELDS,
     _NonbondedTables,
 )
 from nanoqc.qubo.qubo_types import AA_INDEX

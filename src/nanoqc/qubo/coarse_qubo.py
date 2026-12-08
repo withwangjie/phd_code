@@ -8,37 +8,27 @@ from __future__ import annotations
 import math
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Dict, Iterable, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Optional, Sequence, Tuple
 import numpy as np
 from torch_geometric.data import Data
 from nanoqc.qubo.coarse_qubo_rotamers import (
     _MAX_PSEUDO_ATOM_OFFSET,
-    _TERMINAL_SPREAD_ANGSTROM,
     CoarseQUBORotamersMixin,
-    _atom_parameters,
     _combinations,
     _decode_amino_acids,
     _nonbonded_energy,
-    _normalize,
-    _terminal_spec,
 )
 from nanoqc.qubo.ising import qubo_to_ising, validate_qubo_ising_equivalence
 from nanoqc.qubo.qubo_types import (
-    AA_ORDER,
-    COULOMB_KCAL_ANGSTROM,
     EnergyCalibration,
     ForceFieldConfig,
     QUBOResult,
     RotamerState,
-    RotamerTemplate,
     VariableRecord,
     select_chi1_well_representatives,
 )
 from nanoqc.qubo.rotamer_library import (
-    _FLEXIBILITY_RANK,
     _NET_CHARGE,
-    _SIDECHAIN_CHI_COUNT,
-    _SIDECHAIN_REACH,
     _THREE_LETTER,
     _dunbrack_templates_for_site,
     _expanded_rotamer_templates,

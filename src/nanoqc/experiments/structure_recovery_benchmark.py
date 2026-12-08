@@ -5,25 +5,16 @@ import argparse
 import csv
 import json
 import os
-import sys
-import time
 import traceback
 from pathlib import Path
 from typing import Optional, Sequence
 from filelock import FileLock
 import numpy as np
-from tqdm.auto import tqdm
 from nanoqc.common.device_errors import raise_if_resource_error
 from nanoqc.common.repo_io import atomic_write_json_fsync as _ablation_atomic_json, repo_path, sha256_file as _ablation_digest
 from nanoqc.experiments.benchmark_common import SHARED_HELPER_MODULES
-from nanoqc.experiments.research_ablation import _ablation_classical_counts, _ablation_summarize
 from nanoqc.qubo.allatom_qubo import DEFAULT_STRUCTURE_FORCE_FIELD, STRUCTURE_FORCE_FIELDS
-from nanoqc.solvers.qaoa_interface_sampler import XYMixerQAOASampler
-from nanoqc.structure.physical_quality import (
-    DEFAULT_MAX_PERTURBATION_ATTEMPTS,
-    StructureQualityError,
-    generated_input_geometry_audit,
-)
+from nanoqc.structure.physical_quality import DEFAULT_MAX_PERTURBATION_ATTEMPTS, StructureQualityError
 
 
 def _qualified_perturbation(*args, **kwargs):

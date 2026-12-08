@@ -5,7 +5,6 @@ No source structures are modified. Multi-model files use model 1 only.
 """
 from __future__ import annotations
 import argparse
-import ast
 import collections
 import concurrent.futures
 import csv

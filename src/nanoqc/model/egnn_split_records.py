@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 from typing import List, Sequence, Tuple
-import torch
 
 from nanoqc.data.safe_graph_load import load_graph
 from nanoqc.data.sequence_identity import (

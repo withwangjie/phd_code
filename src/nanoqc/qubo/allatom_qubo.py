@@ -7,18 +7,15 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Any, Mapping, Optional, Sequence
+from typing import Optional, Sequence
 import numpy as np
-from torch_geometric.data import Data
 from nanoqc.qubo.allatom_geometry import (
     _ASSIGNMENT_SEARCH_NODE_LIMIT,
-    DISCRETE_STATE_ALL_ATOM_FLOOR_ANGSTROM,
     DISCRETE_STATE_CONTACT_FLOOR_ANGSTROM,
     _SearchLimitExceeded,
     _admissible_assignment,
     _discrete_state_admissibility,
     _forbidden_state_penalty,
-    _heavy_mask,
     _impossible_contact,
     _internal_candidate_overlaps,
     _retain_adaptive_candidates,
@@ -30,34 +27,27 @@ from nanoqc.qubo.allatom_geometry import (
 from nanoqc.qubo.allatom_openmm_forces import (
     DEFAULT_STRUCTURE_FORCE_FIELD,
     FIXED_POINT_FORCE_LIMIT_KJ_MOL_NM,
-    MINIMIZER_HISTORY,
-    MINIMIZER_MAX_ATOM_STEP_NM,
     POLAR_HYDROGEN_EPSILON_KJ_MOL,
     POLAR_HYDROGEN_SIGMA_NM,
     STRUCTURE_FORCE_FIELDS,
-    _ClosePairs,
     _ExactForces,
     _NonbondedTables,
     _PAIR_FORCE_BUDGET,
     _capped_lbfgs,
     _minimize_movable_positions,
-    _nonbonded_exclusions_and_wall,
     _openmm_context,
 )
 from nanoqc.qubo.allatom_relaxation import AllAtomRelaxationMixin
 from nanoqc.qubo.atomistic_structure import (
-    _CHI_ATOMS,
     _SIDECHAIN_NAMES,
     _apply_sidechain_chis,
     _backbone_phi_psi,
     _chi1_angle,
-    _sidechain_chi_angles,
-    _torsion_angle_degrees,
     read_atomistic_structure,
 )
 from nanoqc.qubo.coarse_qubo import InterfaceQUBOBuilder, _combinations
 from nanoqc.qubo.ising import ising_roundoff_tolerance, qubo_to_ising, validate_qubo_ising_equivalence
-from nanoqc.qubo.qubo_types import AA_INDEX, QUBOResult, RotamerTemplate, VariableRecord
+from nanoqc.qubo.qubo_types import QUBOResult, RotamerTemplate, VariableRecord
 from nanoqc.qubo.rotamer_library import (
     _THREE_LETTER,
     _dunbrack_templates_for_site,
@@ -66,13 +56,7 @@ from nanoqc.qubo.rotamer_library import (
     _nearest_dunbrack_bin,
     rotamer_source_metadata,
 )
-from nanoqc.structure.physical_quality import (
-    EXTREME_NONBONDED_FLOOR_ANGSTROM,
-    RELAX_FORCE_TOLERANCE_KJ_MOL_NM,
-    StructureQualityError,
-    relaxation_force_audit,
-    topology_geometry_audit,
-)
+from nanoqc.structure.physical_quality import StructureQualityError, topology_geometry_audit
 
 
 class AllAtomInterfaceQUBOBuilder(AllAtomRelaxationMixin):

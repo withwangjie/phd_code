@@ -4,7 +4,6 @@ from __future__ import annotations
 import concurrent.futures
 import csv
 import itertools
-import math
 import multiprocessing as mp
 import os
 import time
@@ -16,7 +15,6 @@ import numpy as np
 import torch
 from nanoqc.common.device_errors import raise_if_resource_error
 from nanoqc.common.repo_io import atomic_write_json_fsync as _ablation_atomic_json
-from nanoqc.common.seed_streams import derive_child_seed
 from nanoqc.data.safe_graph_load import load_graph
 from nanoqc.model.model_egnn_pruning import (
     assert_checkpoint_graph_compatible,
@@ -26,7 +24,7 @@ from nanoqc.model.model_egnn_pruning import (
 )
 from nanoqc.quantum.resource_estimation import estimate_qaoa_resources
 from nanoqc.qubo.subgraph_to_qubo import EnergyCalibration, ForceFieldConfig, InterfaceQUBOBuilder
-from nanoqc.solvers.qaoa_interface_sampler import GROUND_ENERGY_TOLERANCE, XYMixerQAOASampler
+from nanoqc.solvers.qaoa_interface_sampler import XYMixerQAOASampler
 
 
 def _ra():

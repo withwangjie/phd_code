@@ -9,16 +9,9 @@ manifests and reported statistics.
 from __future__ import annotations
 
 import ast
-import functools
-import hashlib
-import itertools
 import json
-import math
-import random
 from pathlib import Path
-from typing import Dict, Sequence, Tuple
 
-import numpy as np
 import pytest
 
 try:  # the references below call parasail exactly as the replaced code did

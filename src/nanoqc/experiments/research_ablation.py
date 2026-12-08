@@ -6,23 +6,19 @@ solver's cost recorded so equal output is never read as equal budget. Also
 holds time-to-solution accounting and QAOA angle transfer.
 """
 from __future__ import annotations
-from nanoqc.common.device_errors import raise_if_resource_error
 
 import argparse
 import csv
-import concurrent.futures
 import math
-import multiprocessing as mp
 import os
 import sys
 import time
-import traceback
 import json
 import hashlib
 from filelock import FileLock
 from nanoqc.common.seed_streams import derive_streams, derive_child_seed, save_stream_map, DEFAULT_MASTER_SEED
 from pathlib import Path
-from typing import Any, Dict, Iterable, Optional, Sequence
+from typing import Any, Dict, Optional, Sequence
 import numpy as np
 import torch
 from nanoqc.data.safe_graph_load import load_graph
@@ -31,14 +27,13 @@ from nanoqc.model.model_egnn_pruning import (  # re-exported: historical import 
     assert_checkpoint_graph_compatible, load_interface_scorer,
 )
 from nanoqc.solvers.qaoa_interface_sampler import (
-    GROUND_ENERGY_TOLERANCE, MAX_QAOA_DEPTH, VALID_MIXER_TYPES, XYMixerQAOASampler,
+    GROUND_ENERGY_TOLERANCE,
+    MAX_QAOA_DEPTH,
+    VALID_MIXER_TYPES,
 )
-from nanoqc.qubo.subgraph_to_qubo import InterfaceQUBOBuilder, ForceFieldConfig, EnergyCalibration
-from nanoqc.quantum.resource_estimation import estimate_qaoa_resources
 import itertools
 import platform
 from collections import Counter, deque
-from nanoqc.model.model_egnn_pruning import select_ablation_active, build_ablation_subgraph
 from nanoqc.common.repo_io import sha256_file as _ablation_digest, atomic_write_json_fsync as _ablation_atomic_json, repo_path
 from nanoqc.experiments.benchmark_common import SHARED_HELPER_MODULES
 from nanoqc.experiments.calibration_fit import fit_energy_calibration_csv

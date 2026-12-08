@@ -4,7 +4,6 @@ The methods below are XYMixerQAOASampler's own (it inherits them from this
 mixin); they were split out of qaoa_interface_sampler.py unchanged.
 """
 from __future__ import annotations
-from nanoqc.common.device_errors import raise_if_resource_error
 
 from typing import Any, Callable, Dict, List, Optional, Sequence
 import numpy as np
@@ -15,7 +14,7 @@ except ModuleNotFoundError:  # pragma: no cover - optional for pure-subspace exe
     qml = None  # type: ignore[assignment]
     pnp = np  # type: ignore[assignment]
 from scipy.optimize import minimize
-from nanoqc.solvers.qaoa_results import GroundStateResult, OptimizationCollapseError, OptimizationResult, finite_shot_cvar
+from nanoqc.solvers.qaoa_results import GroundStateResult, OptimizationResult
 from nanoqc.solvers.qaoa_robust_optimization import QAOARobustOptimizationMixin
 
 

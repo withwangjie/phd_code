@@ -1,9 +1,8 @@
 """Robust multi-start CVaR optimization mixin for QAOAOptimizationMixin."""
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional
 import numpy as np
-from scipy.optimize import minimize
 from nanoqc.common.device_errors import raise_if_resource_error
 from nanoqc.solvers.qaoa_results import OptimizationCollapseError, OptimizationResult, finite_shot_cvar
 

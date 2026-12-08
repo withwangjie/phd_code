@@ -3,7 +3,10 @@ name: unit-runtime-smoke
 on:
   push:
     branches:
-      - claude/blissful-heisenberg-3n2jf3
+      - natcomm-plan-b
+  pull_request:
+    branches:
+      - natcomm-plan-b
   workflow_dispatch:
 
 jobs:

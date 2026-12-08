@@ -6,8 +6,7 @@ import csv
 import json
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
-from nanoqc.structure.complex_atoms import PathLike, read_structure_atoms
-from nanoqc.structure.side_chain_metrics import compute_bonded_exclusions
+from nanoqc.structure.complex_atoms import PathLike
 
 
 # Headline metrics tracked stage-over-stage in evaluate_trajectory's deltas.

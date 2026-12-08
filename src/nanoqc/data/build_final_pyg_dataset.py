@@ -6,16 +6,12 @@ Dependencies: see requirements.txt.
 from __future__ import annotations
 from nanoqc.common.device_errors import raise_if_resource_error
 import argparse
-import collections
 import csv
-import functools
 import hashlib
-import itertools
 import json
 import math
 import pathlib
 import random
-import re
 import sys
 import threading
 import time
@@ -24,26 +20,13 @@ import traceback
 if __name__ in ("__main__", "__mp_main__"):
     sys.modules.setdefault("nanoqc.data.build_final_pyg_dataset", sys.modules[__name__])
 
-import gemmi
-import numpy as np
-import parasail
 import psutil
 import torch
-import torch_geometric
-from scipy.spatial import cKDTree
-from torch_geometric.data import Data, Batch
+from torch_geometric.data import Batch
 import nanoqc.data.audit_all_datasets as audit
 from nanoqc.data import graph_build_parallel
 from nanoqc.common.repo_io import sha256_file as sha256, REPO_ROOT
 from nanoqc.data.safe_graph_load import load_graph
-from nanoqc.data.sequence_identity import (
-    SUBDOMAIN_CONTAINMENT_THRESHOLD,
-    length_coverage,
-    nw_identity,
-    partner_orientations,
-    partner_roles_anchored,
-    subdomain_containment_identity,
-)
 
 # Names from the split-out modules that this module or its callers use.
 from nanoqc.data.complex_extraction import (  # noqa: E402,F401

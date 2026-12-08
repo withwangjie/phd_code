@@ -20,22 +20,17 @@ validation, early stopping, history, and checkpoint writes.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
-import os
 import random
 import sys
 import time
 
 if __name__ in ("__main__", "__mp_main__"):
     sys.modules.setdefault("nanoqc.model.train_egnn_pruning", sys.modules[__name__])
-from dataclasses import asdict
-from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence
 
-import numpy as np
 import torch
 import torch.distributed as dist
 from torch.nn.parallel import DistributedDataParallel as DDP
@@ -44,9 +39,6 @@ from torch_geometric.data import Data
 from torch.utils.data.distributed import DistributedSampler
 
 from nanoqc.model.model_egnn_pruning import EGNNInterfaceScorer
-from nanoqc.common.repo_io import sha256_file as _file_sha256
-from nanoqc.data.safe_graph_load import load_checkpoint_safe, load_graph
-from nanoqc.data.sequence_identity import partner_orientations
 
 # Names from the split-out modules that this module or its callers use.
 from nanoqc.model.egnn_metrics import (  # noqa: E402,F401

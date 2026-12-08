@@ -1,7 +1,6 @@
 """Classical baselines and instance-hardness metrics mixin for QAOASamplingMixin."""
 from __future__ import annotations
 
-import itertools
 import math
 import time
 from collections import Counter

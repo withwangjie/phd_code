@@ -23,11 +23,7 @@ from nanoqc.common.device_errors import raise_if_resource_error
 from nanoqc.common.seed_streams import derive_child_seed
 from nanoqc.experiments.research_ablation import _ablation_classical_counts, _ablation_summarize
 from nanoqc.qubo.allatom_qubo import DEFAULT_STRUCTURE_FORCE_FIELD, STRUCTURE_FORCE_FIELDS
-from nanoqc.structure.physical_quality import (
-    DEFAULT_MAX_PERTURBATION_ATTEMPTS,
-    StructureQualityError,
-    generated_input_geometry_audit,
-)
+from nanoqc.structure.physical_quality import StructureQualityError, generated_input_geometry_audit
 
 
 def _qualified_perturbation(generator, seed: int, mode: str, minimum: float,

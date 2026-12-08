@@ -1,15 +1,9 @@
 """External VHH candidate selection and graph construction."""
 from __future__ import annotations
 
-import datetime as dt
-import json
 import sys
 
-import pytest
 
-from nanoqc.data import build_external_vhh_graphs as ext
-from nanoqc.data import select_external_vhh_candidates as sel
-from nanoqc.data import prepare_external_vhh as prep
 
 VHH_TAIL = ("QVQLQESGGGLVQAGGSLRLSCAASGRTFSSYAMGWFRQAPGKEREFVAAISWSGGSTYYADSVKGRFTISRDNAKNTVYLQMNSL"
             "KPEDTAVYYCAAGRYGSSWYPDSYDYWGQGTQVTVSS")

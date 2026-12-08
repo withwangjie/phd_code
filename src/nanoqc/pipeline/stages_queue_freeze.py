@@ -5,7 +5,6 @@ import json
 import math
 import shutil
 from pathlib import Path
-from typing import Any, List
 from nanoqc.common.repo_io import iter_jsonl, module_name, sha256_file as sha256_of
 from nanoqc.common.seed_streams import derive_streams
 from nanoqc.pipeline.orchestrator_common import (

@@ -3,28 +3,18 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import random
-from collections import defaultdict
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import numpy as np
 import torch
-from torch import nn
-from nanoqc.common.repo_io import sha256_file as _file_sha256, sha256_file
+from nanoqc.common.repo_io import sha256_file as _file_sha256
 from nanoqc.data.safe_graph_load import load_checkpoint_safe, load_graph
-from nanoqc.data.sequence_identity import (
-    length_coverage,
-    nw_identity,
-    partner_orientations,
-    partner_roles_anchored,
-)
+from nanoqc.data.sequence_identity import partner_orientations
 from nanoqc.model.egnn_graph_data import graph_protocol
-from nanoqc.model.egnn_layers import _graph_protocol_signature
-from nanoqc.model.egnn_metrics import count_training_labels
 from nanoqc.model.egnn_split_records import (
     _family_structure_assignment_digest,
     _paths_digest,
@@ -32,7 +22,6 @@ from nanoqc.model.egnn_split_records import (
     _side_identity,
     _split_records,
 )
-from nanoqc.model.egnn_training_loop import _atomic_torch_save
 from nanoqc.model.model_egnn_pruning import EGNNInterfaceScorer
 
 

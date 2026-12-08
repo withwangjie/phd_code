@@ -6,10 +6,9 @@ import json
 import os
 import signal
 import subprocess
-import sys
 import traceback
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, Optional
 from nanoqc.common.cpu_runtime import CPUStageMonitor
 from nanoqc.common.gpu_runtime import GPUStageMonitor
 from nanoqc.common.repo_io import sha256_file as sha256_of
@@ -18,7 +17,6 @@ from nanoqc.pipeline.orchestrator_common import (
     STAGE_PREREQUISITES,
     StageResult,
     atomic_write_json,
-    resolve_path,
     subprocess_environment,
     utc_timestamp,
 )

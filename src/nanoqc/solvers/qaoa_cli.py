@@ -8,8 +8,6 @@ try:
     import pennylane as qml
 except ModuleNotFoundError:
     qml = None  # type: ignore[assignment]
-from nanoqc.qubo.ising import qubo_to_ising
-from nanoqc.quantum.instance import QuantumOptimizationInstance
 
 
 VALID_MIXER_TYPES = ("complete", "strang", "ring", "trotter_ordered")
