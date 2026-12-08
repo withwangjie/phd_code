@@ -262,7 +262,8 @@ class QAOARobustOptimizationMixin:
             before = len(history)
             evaluation_limit = before + quota
             try:
-                result = minimize(evaluate, initial, method="COBYLA", options={
+                from nanoqc.solvers import qaoa_optimization as _qo
+                result = _qo.minimize(evaluate, initial, method="COBYLA", options={
                     "maxiter": quota, "rhobeg": .35, "tol": 1e-6})
             except EvaluationBudgetReached:
                 records.append(dict(restart=i, budget=quota, evaluations=len(history)-before,

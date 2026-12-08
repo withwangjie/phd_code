@@ -16,15 +16,25 @@ REPO=Path(__file__).resolve().parents[1]
 
 
 def _benchmark_package_source() -> str:
-    """batch_benchmark_hard_set.py plus the mode modules it dispatches to and re-exports."""
+    """batch_benchmark_hard_set.py plus the transitive nanoqc.experiments mode/helper closure."""
     import ast
     entry=REPO/"src/nanoqc/experiments/batch_benchmark_hard_set.py"
-    tree=ast.parse(entry.read_text(encoding="utf-8"))
-    modules=sorted({n.module for n in tree.body if isinstance(n,ast.ImportFrom)
-                    and (n.module or "").startswith("nanoqc.experiments.")})
-    assert modules
-    files=[entry]+[REPO/"src"/(m.replace(".","/")+".py") for m in modules]
-    return "".join(f.read_text(encoding="utf-8") for f in files)
+    seen:set[str]=set()
+    todo=[entry]
+    sources:list[str]=[]
+    while todo:
+        path=todo.pop()
+        if not path.is_file() or str(path) in seen:
+            continue
+        seen.add(str(path))
+        text=path.read_text(encoding="utf-8")
+        sources.append(text)
+        tree=ast.parse(text)
+        for node in ast.walk(tree):
+            if isinstance(node,ast.ImportFrom) and (node.module or "").startswith("nanoqc.experiments."):
+                todo.append(REPO/"src"/(node.module.replace(".","/")+".py"))
+    assert len(sources) > 1
+    return "".join(sources)
 
 def _qubo_package_source() -> str:
     """All QUBO code: subgraph_to_qubo.py re-exports builders split across the package."""

@@ -352,17 +352,23 @@ def _worker_initializer(args: argparse.Namespace) -> None:
         args.checkpoint, torch_device=torch_device, seed=42 + worker_index
     )
     _WORKER_ARGS = args
+    from nanoqc.experiments import hard_set_evaluation as _hse
+    _hse._WORKER_SCORER = _WORKER_SCORER
+    _hse._WORKER_ARGS = _WORKER_ARGS
 
 
 def _evaluate_worker(graph_path_text: str) -> Dict[str, Any]:
     """Evaluate one target with complete exception containment inside a worker."""
 
+    from nanoqc.experiments import hard_set_evaluation as _hse
     graph_path = Path(graph_path_text)
     started = time.perf_counter()
     try:
-        if _WORKER_SCORER is None or _WORKER_ARGS is None:
+        scorer = _hse._WORKER_SCORER if _hse._WORKER_SCORER is not None else _WORKER_SCORER
+        args = _hse._WORKER_ARGS if _hse._WORKER_ARGS is not None else _WORKER_ARGS
+        if scorer is None or args is None:
             raise RuntimeError("Worker was not initialized")
-        return evaluate_single_target(graph_path, _WORKER_SCORER, _WORKER_ARGS)
+        return _hse.evaluate_single_target(graph_path, scorer, args)
     except TargetEvaluationError as error:
         raise_if_resource_error(error, stage_hint="QC worker")
         return _failure_row(graph_path, error, time.perf_counter() - started)

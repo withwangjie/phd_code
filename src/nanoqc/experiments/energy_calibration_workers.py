@@ -164,8 +164,10 @@ def _run_parallel_shards(args: argparse.Namespace) -> int:
                 "--shard-index",str(index),"--out-csv",str(csv_path),
                 "--out-provenance",str(prov_path)]
             jobs.append((child,device,csv_path,prov_path,log_path))
+        from nanoqc.experiments import generate_energy_calibration_dataset as _cal
+        shard_fn = _cal._calibration_shard
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
-            futures=[pool.submit(_calibration_shard,child,device,log)
+            futures=[pool.submit(shard_fn,child,device,log)
                 for child,device,_,_,log in jobs]
             codes=[future.result() for future in futures]
         if any(codes):

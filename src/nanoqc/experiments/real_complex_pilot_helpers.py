@@ -59,10 +59,15 @@ def _submit_structural_jobs(jobs: list, devices: list[str], stack) -> list:
         for index,(pdb,destination,argv) in enumerate(jobs)]
 
 
+def _pilot():
+    from nanoqc.experiments import run_real_complex_pilot
+    return run_real_complex_pilot
+
+
 def _check_prepared_sites(config: dict, args, native: Path) -> None:
     """Same chemistry checks for serial and parallel preparation."""
     def check_sites(ids,scores):
-        check=AllAtomInterfaceQUBOBuilder(native,ids,site_scores=scores,
+        check=_pilot().AllAtomInterfaceQUBOBuilder(native,ids,site_scores=scores,
             rotamer_mode=args.rotamer_mode,rotamer_library_path=args.rotamer_library,
             rotamer_probability_floor=args.rotamer_probability_floor,
             rotamer_sigma_offsets=args.rotamer_sigma_offsets,solvent_model=args.solvent_model)
@@ -138,10 +143,11 @@ def _prepare_candidate_on_device(row: dict, args, work: Path, homology: dict,
     try:
         path=_manifest_graph_path(args.dataset,row.get("path"))
         if sha256_file(path)!=row["sha256"]:raise ValueError("Test graph hash mismatch")
-        graph=load_graph(path)
-        raw=extract_source(graph.source_id,args.data_root,work/"raw.pdb")
+        pilot_mod = _pilot()
+        graph=pilot_mod.load_graph(path)
+        raw=pilot_mod.extract_source(graph.source_id,args.data_root,work/"raw.pdb")
         raw=materialize_graph_complex(raw,graph,work/"graph_complex.cif")
-        config=prepare(graph,raw,work/"native.cif",args.sites,pruning=args.pruning,
+        config=pilot_mod.prepare(graph,raw,work/"native.cif",args.sites,pruning=args.pruning,
             seed=args.seeds[0],checkpoint=args.checkpoint,
             antigen_guidance_weight=args.antigen_guidance_weight,
             antigen_proximity_scale=args.antigen_proximity_scale,contact_ca_cutoff=args.contact_ca_cutoff,
@@ -153,8 +159,9 @@ def _prepare_candidate_on_device(row: dict, args, work: Path, homology: dict,
             as_resource_error(exc,device=device) if is_resource_error(exc) else exc)
     if result["prepare_error"] is None:
         try:
-            config["preparation_changes"].extend(complete_terminal_oxygen(work/"native.cif"))
-            _check_prepared_sites(config,args,work/"native.cif")
+            pilot_mod = _pilot()
+            config["preparation_changes"].extend(pilot_mod.complete_terminal_oxygen(work/"native.cif"))
+            pilot_mod._check_prepared_sites(config,args,work/"native.cif")
         except Exception as exc:
             result["physical_error"]=_preparation_error(
                 as_resource_error(exc,device=device) if is_resource_error(exc) else exc)

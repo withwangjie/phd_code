@@ -287,6 +287,8 @@ class _SearchLimitExceeded(RuntimeError):
 def _admissible_assignment(site_to_variables: Mapping[int, Sequence[int]], single_ok: np.ndarray,
                            pair_ok: np.ndarray, *, order) -> Optional[list[int]]:
     """One state per site with no forbidden single or pair; depth-first in ``order``."""
+    from nanoqc.qubo import allatom_qubo as _aq
+    node_limit = _aq._ASSIGNMENT_SEARCH_NODE_LIMIT
     sites = list(site_to_variables)
     nodes = [0]
 
@@ -296,7 +298,7 @@ def _admissible_assignment(site_to_variables: Mapping[int, Sequence[int]], singl
         for v in order(site_to_variables[sites[len(chosen)]]):
             v = int(v)
             nodes[0] += 1
-            if nodes[0] > _ASSIGNMENT_SEARCH_NODE_LIMIT:
+            if nodes[0] > node_limit:
                 raise _SearchLimitExceeded("Admissible-assignment search exceeded its node limit")
             if single_ok[v] and all(pair_ok[v, u] for u in chosen):
                 found = extend(chosen + [v])

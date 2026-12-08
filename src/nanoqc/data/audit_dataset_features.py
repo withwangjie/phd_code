@@ -207,7 +207,7 @@ def sabdab_features(chains, pdbid):
         result.update(vhh_status='fail', vhh_reason='SAbDab VHH坐标序列过短（<70 aa）')
         return result, None
     try:
-        cdrs = _annotate_sabdab_cdrs(observed)
+        cdrs = _aad()._annotate_sabdab_cdrs(observed)
     except (ValueError, RuntimeError) as exc:
         result.update(vhh_status='unknown', vhh_reason=f'SAbDab CDR-H3无法确定：{exc}')
         return result, None
@@ -218,7 +218,7 @@ def sabdab_features(chains, pdbid):
         author = _author_chain(chain['name'])
         if chain['name'] == anchor['name'] or author in antigen_set or chain['sequence'] == observed:
             continue
-        is_ig, method = _ig_variable_domain(chain['sequence'])
+        is_ig, method = _aad()._ig_variable_domain(chain['sequence'])
         if is_ig:
             extra_ig.append(dict(chain=chain['name'], method=method))
     if extra_ig:
